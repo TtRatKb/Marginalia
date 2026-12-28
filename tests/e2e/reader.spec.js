@@ -42,3 +42,67 @@ test('EPUB selection, independent annotations, resume, PDF page note and backup 
   await expect(fresh.locator('#position')).toHaveText('Page 2 of 2');await fresh.getByRole('button',{name:'Annotations'}).click();await expect(fresh.getByText('PDF thought')).toBeVisible();
   expect(remote).toEqual([]);await fresh.close();
 });
+
+test('PDF text selection, exact marks, zoom, navigation and backup restore',async({page,browser})=>{
+  await page.goto('/');
+  await page.locator('#bookInput').setInputFiles({name:'text.pdf',mimeType:'application/pdf',buffer:Buffer.from(makePdf())});
+  await page.getByRole('button',{name:'Read text'}).click();
+  const word=page.locator('.pdf-text-content span').filter({hasText:'A test page'});
+  const marks=page.locator('.pdf-mark');
+  await expect(word).toHaveCount(1);
+  await expect(page.locator('#position')).toHaveText('Page 1 of 2');
+  const choose=async()=>{
+    await word.evaluate(el=>{const sel=window.getSelection(),r=document.createRange();r.setStart(el.firstChild,2);r.setEnd(el.firstChild,6);sel.removeAllRanges();sel.addRange(r);document.dispatchEvent(new Event('selectionchange'));});
+    await expect(page.locator('#selectionText')).toHaveText('test');
+    await page.getByRole('button',{name:'Annotate selection'}).click();
+  };
+  await choose();await page.getByRole('button',{name:'Save annotation'}).click();
+  await expect(marks).toHaveCount(1);
+  const markRect=async()=>marks.first().evaluate(el=>[el.style.left,el.style.top,el.style.width,el.style.height]);
+  const original=await markRect();
+  const geometry=await word.evaluate(el=>{
+    const r=document.createRange();r.setStart(el.firstChild,2);r.setEnd(el.firstChild,6);
+    const a=r.getBoundingClientRect(),b=document.querySelector('.pdf-mark').getBoundingClientRect();
+    return Math.max(...['left','right','top','bottom'].map(k=>Math.abs(a[k]-b[k])));
+  });
+  expect(geometry).toBeLessThan(2);
+  await choose();await page.locator('[name=kind]').selectOption('comment');await page.locator('[name=body]').fill('PDF precise comment');await page.getByRole('button',{name:'Save annotation'}).click();
+  await choose();await page.locator('[name=kind]').selectOption('tab');await page.getByRole('button',{name:'Save annotation'}).click();
+  await expect(marks).toHaveCount(3);
+  await page.locator('#zoom').selectOption('1.5');await expect(marks).toHaveCount(3);expect(await markRect()).toEqual(original);
+  await page.getByRole('button',{name:'Next'}).click();await expect(page.locator('#position')).toHaveText('Page 2 of 2');await expect(marks).toHaveCount(0);
+  await page.getByRole('button',{name:'Page note / tab'}).click();await page.locator('[name=body]').fill('Old-style page note');await page.getByRole('button',{name:'Save annotation'}).click();
+  await page.getByRole('button',{name:'Go to location'}).first().click();await expect(page.locator('#position')).toHaveText('Page 1 of 2');await expect(marks).toHaveCount(3);
+  await page.getByRole('button',{name:'Library'}).click();await page.reload();await page.getByRole('button',{name:'Resume reading'}).click();await expect(marks).toHaveCount(3);
+  await expect(page.getByText('PDF precise comment')).toBeVisible();
+  expect(await markRect()).toEqual(original);
+  await page.getByRole('button',{name:'Library'}).click();await page.getByRole('button',{name:'Backup',exact:true}).click();
+  const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Export full backup'}).click()]);
+  const fresh=await browser.newPage({viewport:{width:390,height:844}});await fresh.goto('/');await fresh.locator('#restoreInput').setInputFiles(await download.path());
+  await fresh.getByRole('button',{name:'Read text'}).click();await expect(fresh.locator('.pdf-mark')).toHaveCount(3);
+  await fresh.getByRole('button',{name:'Annotations'}).click();await expect(fresh.getByText('PDF precise comment')).toBeVisible();await expect(fresh.getByText('Old-style page note')).toBeVisible();
+  await fresh.close();
+});
+
+test('Rotated PDF uses page-aligned anchors and blank pages retain page notes',async({page})=>{
+  await page.goto('/');
+  await page.locator('#bookInput').setInputFiles({name:'rotated.pdf',mimeType:'application/pdf',buffer:Buffer.from(makePdf({rotation:90,blankSecond:true}))});
+  await page.getByRole('button',{name:'Read rotated'}).click();
+  const word=page.locator('.pdf-text-content span').filter({hasText:'A test page'});
+  await expect(page.locator('#position')).toHaveText('Page 1 of 2');
+  await word.evaluate(el=>{const sel=window.getSelection(),r=document.createRange();r.selectNodeContents(el);sel.removeAllRanges();sel.addRange(r);document.dispatchEvent(new Event('selectionchange'));});
+  await page.getByRole('button',{name:'Annotate selection'}).click();
+  await page.getByRole('button',{name:'Save annotation'}).click();
+  await expect(page.locator('.pdf-mark')).toHaveCount(1);
+  // 90-degree rotation moves the sample's near-top text to the right of the page.
+  const rect=await page.locator('.pdf-mark').evaluate(el=>({left:parseFloat(el.style.left),top:parseFloat(el.style.top)}));
+  expect(rect.left).toBeGreaterThan(80);expect(rect.top).toBeLessThan(15);
+  await page.getByRole('button',{name:'Next'}).click();
+  await expect(page.locator('#position')).toHaveText('Page 2 of 2');
+  await expect(page.locator('.notes-hint')).toContainText('No selectable text');
+  await expect(page.locator('.pdf-mark')).toHaveCount(0);
+  await page.getByRole('button',{name:'Page note / tab'}).click();
+  await page.locator('[name=body]').fill('Blank page note');
+  await page.getByRole('button',{name:'Save annotation'}).click();
+  await expect(page.getByText('Blank page note')).toBeVisible();
+});

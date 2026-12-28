@@ -91,26 +91,103 @@ export async function createEpubReader({blob,host,initial,onPosition,onSelection
     destroy(){alive=false;book.destroy();}
   };
 }
-export async function createPdfReader({blob,host,initial,onPosition,onError}){
-  const doc=await pdfBook(blob);
-  let page=Math.min(initial?.page||1,doc.numPages), zoom=0, alive=true, renderTask, epoch=0;
-  const canvas=document.createElement('canvas');canvas.setAttribute('aria-label','PDF page');host.append(canvas);
+// Text bounds are relative to the rendered, intrinsically rotated PDF page.
+function pdfSelection(layer, sheet, page) {
+  const sel=window.getSelection();
+  if(!sel||sel.isCollapsed||sel.rangeCount!==1)return;
+  const range=sel.getRangeAt(0);
+  if(!layer.contains(range.startContainer)||!layer.contains(range.endContainer))return;
+  const text=sel.toString().trim();
+  if(!text)return;
+  const bounds=sheet.getBoundingClientRect();
+  if(!bounds.width||!bounds.height)return;
+  const rects=[], walker=document.createTreeWalker(layer,NodeFilter.SHOW_TEXT);
+  const clamp=n=>Math.min(1,Math.max(0,n));
+  for(let n=walker.nextNode();n;n=walker.nextNode()){
+    if(!range.intersectsNode(n))continue;
+    const r=document.createRange();
+    r.setStart(n,range.startContainer===n?range.startOffset:0);
+    r.setEnd(n,range.endContainer===n?range.endOffset:n.length);
+    for(const box of r.getClientRects()){
+      const left=clamp((box.left-bounds.left)/bounds.width),right=clamp((box.right-bounds.left)/bounds.width);
+      const top=clamp((box.top-bounds.top)/bounds.height),bottom=clamp((box.bottom-bounds.top)/bounds.height);
+      if(right>left&&bottom>top)rects.push({left,top,right,bottom});
+      if(rects.length>512)return {tooLong:true};
+    }
+  }
+  if(rects.length)return {anchor:{version:2,format:'pdf',page,rects},text};
+}
+export async function createPdfReader({blob,host,initial,onPosition,onError,onSelection,onTextAvailability,onSelectionCleared}){
+  const pdf=await pdfModule(),doc=await pdfBook(blob);
+  let page=Math.min(initial?.page||1,doc.numPages), zoom=0, alive=true, renderTask, textTask, epoch=0, readyPage=0, items=[],categories=[],lastWidth=host.clientWidth;
+  const sheet=document.createElement('div');sheet.className='pdf-sheet';
+  const canvas=document.createElement('canvas');canvas.setAttribute('aria-label','PDF page');
+  const marks=document.createElement('div');marks.className='pdf-marks';marks.setAttribute('aria-hidden','true');
+  const layer=document.createElement('div');layer.className='pdf-text-layer';
+  sheet.append(canvas,marks,layer);host.append(sheet);
+  function paint(){
+    marks.replaceChildren();
+    for(const a of items){
+      if(a.anchor.version!==2||a.anchor.page!==readyPage)continue;
+      const color=a.kind==='tab'?categories.find(c=>c.id===a.categoryId)?.color||'#b96a82':a.kind==='comment'?'#ad8bc6':'#dfb758';
+      for(const r of a.anchor.rects){
+        const mark=document.createElement('div');mark.className='pdf-mark';mark.dataset.annotationId=a.id;
+        Object.assign(mark.style,{left:r.left*100+'%',top:r.top*100+'%',width:(r.right-r.left)*100+'%',height:(r.bottom-r.top)*100+'%',backgroundColor:color});
+        marks.append(mark);
+      }
+    }
+  }
+  function clearSelection(){
+    const sel=window.getSelection();
+    if(sel?.anchorNode&&layer.contains(sel.anchorNode))sel.removeAllRanges();
+  }
+  function capture(){
+    if(!alive||!readyPage)return;
+    const chosen=pdfSelection(layer,sheet,readyPage);
+    if(chosen?.tooLong){onSelectionCleared?.();onError(Error('Select a shorter passage (up to 512 text fragments).'));return;}
+    if(chosen)onSelection(chosen.anchor,chosen.text);
+  }
+  document.addEventListener('selectionchange',capture);
+  sheet.addEventListener('pointerup',capture);sheet.addEventListener('keyup',capture);
+  // A new click in the page dismisses the previous selection; clicking the toolbar does not.
+  sheet.addEventListener('pointerdown',()=>onSelectionCleared?.());
   async function render(){
-    const token=++epoch;
+    const token=++epoch,requestedPage=page;
+    readyPage=0;clearSelection();onSelectionCleared?.();textTask?.cancel();layer.replaceChildren();marks.replaceChildren();
     if(renderTask){renderTask.cancel();try{await renderTask.promise;}catch{}}
-    const p=await doc.getPage(page);if(!alive||token!==epoch)return;
+    const p=await doc.getPage(requestedPage);if(!alive||token!==epoch)return;
     const base=p.getViewport({scale:1});
     const scale=zoom||Math.max(0.2,(host.clientWidth-24)/base.width);
     const viewport=p.getViewport({scale});
     const ratio=Math.min(devicePixelRatio||1,2,Math.sqrt(12_000_000/(viewport.width*viewport.height)));
     canvas.width=Math.ceil(viewport.width*ratio);canvas.height=Math.ceil(viewport.height*ratio);
-    canvas.style.width=viewport.width+'px';canvas.style.height=viewport.height+'px';
+    canvas.style.width=sheet.style.width=viewport.width+'px';canvas.style.height=sheet.style.height=viewport.height+'px';
+    layer.style.setProperty('--scale-factor',viewport.scale);
     renderTask=p.render({canvasContext:canvas.getContext('2d'),viewport,transform:[ratio,0,0,ratio,0,0]});
-    try{await renderTask.promise;}catch(e){if(e.name!=='RenderingCancelledException'&&alive)throw e;return;}
-    if(alive&&token===epoch)onPosition({version:1,format:'pdf',page},Math.round(page/doc.numPages*100),page===1,page===doc.numPages,doc.numPages);
+    try{await renderTask.promise;}catch(e){if(e.name!=='RenderingCancelledException'&&alive&&token===epoch)throw e;return;}
+    if(!alive||token!==epoch)return;
+    let hasText=false;
+    try{
+      // Render into a separate container so a cancelled task cannot mutate the next page.
+      const content=document.createElement('div');content.className='pdf-text-content';layer.append(content);
+      const task=new pdf.TextLayer({textContentSource:p.streamTextContent(),container:content,viewport});
+      textTask=task;await task.render();hasText=task.textContentItemsStr.some(t=>t.trim());
+    }catch(e){if(alive&&token===epoch)layer.replaceChildren();}
+    if(!alive||token!==epoch)return;
+    readyPage=requestedPage;paint();onTextAvailability?.(hasText);
+    onPosition({version:1,format:'pdf',page:requestedPage},Math.round(requestedPage/doc.numPages*100),requestedPage===1,requestedPage===doc.numPages,doc.numPages);
   }
-  const resize=new ResizeObserver(()=>{if(!zoom&&alive)render().catch(onError);});
-  try{await render();resize.observe(host);}catch(e){await doc.destroy();throw e;}
-  function jump(n){page=Math.min(doc.numPages,Math.max(1,n));host.scrollTop=0;return render();}
-  return {pages:doc.numPages,prev:()=>jump(page-1),next:()=>jump(page+1),jump:a=>jump(a.page),zoom:value=>{zoom=value;return render();},annotations(){},destroy(){alive=false;resize.disconnect();renderTask?.cancel();doc.destroy().catch(()=>{});}};
+  const resize=new ResizeObserver(()=>{const width=host.clientWidth;if(width===lastWidth)return;lastWidth=width;if(!zoom&&alive)render().catch(onError);});
+  function destroy(){alive=false;resize.disconnect();document.removeEventListener('selectionchange',capture);clearSelection();textTask?.cancel();renderTask?.cancel();doc.destroy().catch(()=>{});}
+  try{await render();resize.observe(host);}catch(e){destroy();throw e;}
+  async function jump(anchor){
+    page=Math.min(doc.numPages,Math.max(1,anchor.page));host.scrollTop=0;host.scrollLeft=0;
+    await render();
+    if(readyPage===anchor.page&&anchor.version===2){
+      const r=anchor.rects[0],box=sheet.getBoundingClientRect(),outer=host.getBoundingClientRect();
+      host.scrollTop+=box.top-outer.top+r.top*box.height-host.clientHeight/3;
+      host.scrollLeft+=box.left-outer.left+r.left*box.width-host.clientWidth/3;
+    }
+  }
+  return {pages:doc.numPages,prev:()=>jump({page:page-1}),next:()=>jump({page:page+1}),jump,zoom:value=>{zoom=value;return render();},clearSelection,annotations(a,c){items=a;categories=c;paint();},destroy};
 }

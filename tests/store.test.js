@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import JSZip from 'jszip';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {openStore,now,uid,fingerprint,detectBook,addSource,removeSource,saveProgress,exportBackup,readBackup,mergeBackup,validateManifest} from '../src/store.js';
@@ -25,4 +26,26 @@ test('Rejects malformed files and manifest references',async()=>{
   const db=await openStore(uid());const baseline=await db.read();
   await assert.rejects(db.change(s=>{s.sources.push({id:'bad'});throw Error('abort');}),/abort/);
   assert.deepEqual((await db.read()).sources,baseline.sources);db.close();
+});
+
+test('PDF text anchors round-trip while legacy backups keep their original IDs and page anchors',async()=>{
+  const db=await openStore(uid()),blob=new Blob([makePdf()]),id=uid(),timestamp=now();
+  const source={id,kind:'pdf',title:'PDF',filename:'book.pdf',fileFingerprint:await fingerprint(blob),createdAt:timestamp,updatedAt:timestamp};
+  const pageAnchor={version:1,format:'pdf',page:2};
+  const base={id:uid(),sourceId:id,kind:'pageNote',anchor:pageAnchor,body:'Legacy note',createdAt:timestamp,updatedAt:timestamp};
+  await db.change((s,f)=>{addSource(s,f,source,blob);saveProgress(s,id,pageAnchor,100);s.annotations.push(base);});
+  const old=await db.read();
+  assert.deepEqual(validateManifest({schemaVersion:1,exportedAt:timestamp,...old}),old);
+  const legacyZip=new JSZip();legacyZip.file('manifest.json',JSON.stringify({schemaVersion:1,exportedAt:timestamp,...old}));legacyZip.file('books/'+id,await blob.arrayBuffer());
+  const oldBackup=await readBackup(await legacyZip.generateAsync({type:'blob'})),legacy=await openStore(uid());
+  await legacy.change((s,f)=>mergeBackup(s,f,oldBackup));assert.deepEqual(await legacy.read(),old);legacy.close();
+  const textMark={...base,id:uid(),kind:'highlight',body:undefined,textSnippet:'test',anchor:{version:2,format:'pdf',page:1,rects:[{left:.1,top:.2,right:.3,bottom:.4}]}};
+  await db.change(s=>s.annotations.push(textMark));
+  const state=await db.read(),backup=await readBackup(await exportBackup(db));
+  const fresh=await openStore(uid());await fresh.change((s,f)=>mergeBackup(s,f,backup));
+  assert.deepEqual((await fresh.read()).annotations,JSON.parse(JSON.stringify(state.annotations)));
+  assert.throws(()=>validateManifest({schemaVersion:1,exportedAt:timestamp,...state}),/Invalid/);
+  const malformed=structuredClone(state);malformed.annotations[1].anchor.rects[0].right=1.1;
+  assert.throws(()=>validateManifest({schemaVersion:2,exportedAt:timestamp,...malformed}),/Invalid/);
+  db.close();fresh.close();
 });
