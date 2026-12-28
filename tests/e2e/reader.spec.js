@@ -10,6 +10,7 @@ test('EPUB selection, independent annotations, resume, PDF page note and backup 
   const passage=page.frameLocator('#readerHost iframe').locator('#quote');
   await expect(passage).toBeVisible();
   const choose=async()=>{
+    await expect(page.locator('#dialog')).not.toBeVisible();
     await passage.evaluate(el=>{const sel=el.ownerDocument.getSelection();sel.removeAllRanges();const r=el.ownerDocument.createRange();r.selectNodeContents(el);sel.addRange(r);el.ownerDocument.dispatchEvent(new Event('selectionchange'));});
     await page.getByRole('button',{name:'Annotate selection'}).click();
   };
@@ -41,4 +42,116 @@ test('EPUB selection, independent annotations, resume, PDF page note and backup 
   await expect(fresh.getByRole('button',{name:'Read Garden of Notes'})).toBeVisible();await fresh.getByRole('button',{name:'Read sample'}).click();
   await expect(fresh.locator('#position')).toHaveText('Page 2 of 2');await fresh.getByRole('button',{name:'Annotations'}).click();await expect(fresh.getByText('PDF thought')).toBeVisible();
   expect(remote).toEqual([]);await fresh.close();
+});
+
+test('PDF text selection, exact marks, zoom, navigation and backup restore',async({page,browser})=>{
+  await page.goto('/');
+  await page.locator('#bookInput').setInputFiles({name:'text.pdf',mimeType:'application/pdf',buffer:Buffer.from(makePdf())});
+  await page.getByRole('button',{name:'Read text'}).click();
+  const word=page.locator('.pdf-text-content span').filter({hasText:'A test page'});
+  const marks=page.locator('.pdf-mark');
+  await expect(word).toHaveCount(1);
+  await expect(page.locator('#position')).toHaveText('Page 1 of 2');
+  const choose=async(resize=false)=>{
+    await expect(page.locator('#dialog')).not.toBeVisible();
+    await expect(page.locator('.pdf-sheet')).toHaveAttribute('data-ready-page','1');
+    await word.evaluate(el=>{const sel=window.getSelection(),r=document.createRange();r.setStart(el.firstChild,2);r.setEnd(el.firstChild,6);sel.removeAllRanges();sel.addRange(r);document.dispatchEvent(new Event('selectionchange'));});
+    await expect(page.locator('#selectionText')).toHaveText('test');
+    if(resize){const oldWidth=await page.locator('.pdf-sheet').evaluate(el=>el.clientWidth);await page.setViewportSize({width:1100,height:730});await expect.poll(()=>page.locator('.pdf-sheet').evaluate(el=>el.clientWidth)).not.toBe(oldWidth);await expect(page.locator('.pdf-sheet')).toHaveAttribute('data-ready-page','1');await expect(page.locator('#selectionText')).toHaveText('test');}
+    await page.getByRole('button',{name:'Annotate selection'}).click();
+  };
+  await choose();await page.getByRole('button',{name:'Save annotation'}).click();
+  await expect(marks).toHaveCount(1);
+  const markRect=async()=>marks.first().evaluate(el=>[el.style.left,el.style.top,el.style.width,el.style.height]);
+  const original=await markRect();
+  const geometry=await word.evaluate(el=>{
+    const r=document.createRange();r.setStart(el.firstChild,2);r.setEnd(el.firstChild,6);
+    const a=r.getBoundingClientRect(),b=document.querySelector('.pdf-mark').getBoundingClientRect();
+    return Math.max(...['left','right','top','bottom'].map(k=>Math.abs(a[k]-b[k])));
+  });
+  expect(geometry).toBeLessThan(2);
+  await choose(true);await page.locator('[name=kind]').selectOption('comment');await page.locator('[name=body]').fill('PDF precise comment');await page.getByRole('button',{name:'Save annotation'}).click();
+  await choose();await page.locator('[name=kind]').selectOption('tab');await page.getByRole('button',{name:'Save annotation'}).click();
+  await expect(marks).toHaveCount(3);
+  await page.locator('#zoom').selectOption('1.5');await expect(marks).toHaveCount(3);expect(await markRect()).toEqual(original);
+  await page.getByRole('button',{name:'Next'}).click();await expect(page.locator('#position')).toHaveText('Page 2 of 2');await expect(marks).toHaveCount(0);
+  await page.getByRole('button',{name:'Page note / tab'}).click();await page.locator('[name=body]').fill('Old-style page note');await page.getByRole('button',{name:'Save annotation'}).click();
+  await page.getByRole('button',{name:'Go to location'}).first().click();await expect(page.locator('#position')).toHaveText('Page 1 of 2');await expect(marks).toHaveCount(3);
+  await page.getByRole('button',{name:'Library'}).click();await page.reload();await page.getByRole('button',{name:'Resume reading'}).click();await expect(marks).toHaveCount(3);
+  await expect(page.getByText('PDF precise comment')).toBeVisible();
+  expect(await markRect()).toEqual(original);
+  await page.getByRole('button',{name:'Library'}).click();await page.getByRole('button',{name:'Backup',exact:true}).click();
+  const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Export full backup'}).click()]);
+  const fresh=await browser.newPage({viewport:{width:390,height:844}});await fresh.goto('/');await fresh.locator('#restoreInput').setInputFiles(await download.path());
+  await fresh.getByRole('button',{name:'Read text'}).click();await expect(fresh.locator('.pdf-mark')).toHaveCount(3);
+  await fresh.getByRole('button',{name:'Annotations'}).click();await expect(fresh.getByText('PDF precise comment')).toBeVisible();await expect(fresh.getByText('Old-style page note')).toBeVisible();
+  await fresh.close();
+});
+
+test('Rotated PDF uses page-aligned anchors and blank pages retain page notes',async({page})=>{
+  await page.goto('/');
+  await page.locator('#bookInput').setInputFiles({name:'rotated.pdf',mimeType:'application/pdf',buffer:Buffer.from(makePdf({rotation:90,blankSecond:true}))});
+  await page.getByRole('button',{name:'Read rotated'}).click();
+  const word=page.locator('.pdf-text-content span').filter({hasText:'A test page'});
+  await expect(page.locator('#position')).toHaveText('Page 1 of 2');
+  await word.evaluate(el=>{const sel=window.getSelection(),r=document.createRange();r.selectNodeContents(el);sel.removeAllRanges();sel.addRange(r);document.dispatchEvent(new Event('selectionchange'));});
+  await page.getByRole('button',{name:'Annotate selection'}).click();
+  await page.getByRole('button',{name:'Save annotation'}).click();
+  await expect(page.locator('.pdf-mark')).toHaveCount(1);
+  // 90-degree rotation moves the sample's near-top text to the right of the page.
+  const rect=await page.locator('.pdf-mark').evaluate(el=>({left:parseFloat(el.style.left),top:parseFloat(el.style.top)}));
+  expect(rect.left).toBeGreaterThan(80);expect(rect.top).toBeLessThan(15);
+  await page.getByRole('button',{name:'Next'}).click();
+  await expect(page.locator('#position')).toHaveText('Page 2 of 2');
+  await expect(page.locator('.notes-hint')).toContainText('No selectable text');
+  await expect(page.locator('.pdf-mark')).toHaveCount(0);
+  await page.getByRole('button',{name:'Page note / tab'}).click();
+  await page.locator('[name=body]').fill('Blank page note');
+  await page.getByRole('button',{name:'Save annotation'}).click();
+  await expect(page.getByText('Blank page note')).toBeVisible();
+});
+
+test('EPUB recovers a shifted CFI by quote, leaves missing quotes intact, and navigates by chapter and progress',async({page})=>{
+  await page.goto('/');
+  await page.locator('#bookInput').setInputFiles({name:'anchors.epub',mimeType:'application/epub+zip',buffer:Buffer.from(await makeEpub({duplicateQuote:true}))});
+  await page.getByRole('button',{name:'Read Garden of Notes'}).click();
+  const frame=page.frameLocator('#readerHost iframe'),quote=frame.locator('#quote');
+  await expect(quote).toBeVisible();
+  const select=async locator=>{
+    await expect(page.locator('#dialog')).not.toBeVisible();
+    await locator.evaluate(el=>{const sel=el.ownerDocument.getSelection(),r=el.ownerDocument.createRange();r.selectNodeContents(el);sel.removeAllRanges();sel.addRange(r);el.ownerDocument.dispatchEvent(new Event('selectionchange'));});
+    await page.getByRole('button',{name:'Annotate selection'}).click();
+    await page.getByRole('button',{name:'Save annotation'}).click();
+  };
+  await select(quote);await select(frame.locator('h1'));
+  await expect(page.locator('.annotation')).toHaveCount(2);
+  await expect(page.locator('[ref="marginalia-mark"]')).toHaveCount(2);
+  await page.getByRole('button',{name:'Library'}).click();
+  const stored=await page.evaluate(async()=>{
+    const db=await new Promise((ok,fail)=>{const r=indexedDB.open('marginalia-v1');r.onsuccess=()=>ok(r.result);r.onerror=()=>fail(r.error);});
+    const tx=db.transaction('meta','readwrite'),os=tx.objectStore('meta');
+    const st=await new Promise(ok=>{const req=os.get('state');req.onsuccess=()=>ok(req.result);});
+    const [passage,heading]=st.annotations;
+    const original=passage.anchor.cfi;
+    passage.anchor.cfi=heading.anchor.cfi;
+    heading.textSnippet='Words never present in this book';
+    st.annotations.push({...passage,id:'ambiguous-legacy',anchor:{version:1,format:'epub',cfi:heading.anchor.cfi}});
+    os.put(st,'state');await new Promise((ok,fail)=>{tx.oncomplete=ok;tx.onerror=fail;});db.close();
+    return {original,shifted:passage.anchor.cfi,href:passage.anchor.href,prefix:passage.anchor.prefix};
+  });
+  expect(stored.href).toBe('first.xhtml');expect(stored.prefix).toContain('First chapter');expect(stored.original).not.toBe(stored.shifted);
+  await page.reload();await page.getByRole('button',{name:'Resume reading'}).click();
+  await expect(page.locator('[ref="marginalia-mark"]')).toHaveCount(1);
+  await expect(page.locator('#notice')).toContainText('2 annotation(s) could not be located exactly');
+  await expect(page.locator('.annotation')).toHaveCount(3);
+  await expect(page.locator('#epub-progress')).toBeVisible();
+  await expect(page.locator('#chapters')).toHaveValue('first.xhtml');
+  await frame.locator('body').press('ArrowRight');
+  await expect(frame.getByText('Another quiet morning.')).toBeVisible();
+  await expect(page.locator('#chapters')).toHaveValue('second.xhtml');
+  await page.locator('.annotation').filter({hasText:'A small garden'}).first().getByRole('button',{name:'Go to location'}).click();
+  await expect(quote).toBeVisible();
+  await expect(page.locator('[ref="marginalia-mark"]')).toHaveCount(1);
+  await page.locator('#epub-progress').evaluate(el=>{el.value='100';el.dispatchEvent(new Event('change'));});
+  await expect(frame.getByText('Another quiet morning.')).toBeVisible();
 });

@@ -8,3 +8,21 @@ dialog{max-width:min(620px,calc(100vw - 24px));width:100%;max-height:85dvh;overf
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation:none!important;transition:none!important}}
 .real-cover{padding:0;background:#e8dfd8}.real-cover img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}.real-cover .cover-type{position:absolute;top:7px;left:8px;color:white;background:#49373de0;border-radius:4px;padding:3px 5px}
 #dialogNotice{background:#e5eee6;color:#304c37;padding:10px;border-radius:8px;margin-bottom:12px;font-size:.85rem}#dialogNotice.error{background:#f5e1e4;color:#853c45}
+
+/* PDF.js text coordinates align with the canvas, including intrinsic rotation. */
+.pdf #readerHost{scrollbar-gutter:stable}
+.pdf-sheet{position:relative;flex:none;isolation:isolate}
+.pdf-marks,.pdf-text-layer{position:absolute;inset:0;overflow:hidden}
+.pdf-marks{pointer-events:none;z-index:1;mix-blend-mode:multiply}
+.pdf-mark{position:absolute;opacity:.38;border-radius:2px}
+.pdf-text-layer{z-index:2;user-select:text;-webkit-user-select:text}
+.pdf-text-content{position:absolute;inset:0 auto auto 0;text-align:initial;line-height:1;text-size-adjust:none;-webkit-text-size-adjust:none;transform-origin:0 0;forced-color-adjust:none}
+.pdf-text-content :is(span,br){position:absolute;color:transparent;white-space:pre;cursor:text;transform-origin:0 0}
+.pdf-text-content span.markedContent{top:0;height:0}
+.pdf-text-content span[role="img"]{user-select:none;cursor:default}
+.pdf-text-content ::selection{background:rgba(127,90,183,.32)}
+.pdf-text-content[data-main-rotation="90"]{transform:rotate(90deg) translateY(-100%)}
+.pdf-text-content[data-main-rotation="180"]{transform:rotate(180deg) translate(-100%,-100%)}
+.pdf-text-content[data-main-rotation="270"]{transform:rotate(270deg) translateX(-100%)}
+#epub-progress{width:clamp(72px,14vw,150px);accent-color:#a34a6c;display:block;margin:4px auto 0}#epub-progress:disabled{opacity:.35}
+.reader-footer{position:relative;flex:none}.reading-main:has(.reader-stage.epub) .selection-bar{position:absolute;bottom:100%;left:0;right:0;z-index:3}

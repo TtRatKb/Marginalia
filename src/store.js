@@ -82,12 +82,20 @@ const isId=v=>isStr(v)&&/^[a-zA-Z0-9_-]{1,128}$/.test(v);
 const color=v=>typeof v==='string'&&/^#[0-9a-f]{6}$/i.test(v);
 const cfi=v=>isStr(v)&&v.startsWith('epubcfi(')&&v.endsWith(')');
 export function validLocation(v,kind) {
-  return v&&v.version===1&&v.format===kind&&(kind==='epub'?cfi(v.cfi):Number.isSafeInteger(v.page)&&v.page>=1);
+  return v&&v.version===1&&v.format===kind&&(kind==='epub'?cfi(v.cfi)&&['href','prefix','suffix'].every(k=>v[k]===undefined||(typeof v[k]==='string'&&v[k].length<=(k==='href'?2048:48))):Number.isSafeInteger(v.page)&&v.page>=1);
+}
+// Version 1 positions remain unchanged. Version 2 PDF annotation anchors add page-relative bounds.
+function validPdfTextAnchor(a){
+  return a?.format==='pdf'&&a.version===2&&Number.isSafeInteger(a.page)&&a.page>=1&&Array.isArray(a.rects)&&a.rects.length>0&&a.rects.length<=512&&a.rects.every(r=>r&&['left','top','right','bottom'].every(k=>Number.isFinite(r[k])&&r[k]>=0&&r[k]<=1)&&r.left<r.right&&r.top<r.bottom);
+}
+function validAnnotation(a,kind,schema){
+  if(kind==='pdf'&&a.anchor?.version===2)return schema===2&&validPdfTextAnchor(a.anchor)&&['highlight','comment','tab'].includes(a.kind)&&isStr(a.textSnippet);
+  return validLocation(a.anchor,kind)&&(kind==='epub'?['highlight','tab','comment','bookmark']:['pageNote','tab','bookmark']).includes(a.kind);
 }
 function unique(items,key){return items.every(x=>x&&isId(x[key]))&&new Set(items.map(x=>x[key])).size===items.length;}
 export function validateManifest(m) {
-  const fail=()=>{throw Error('Invalid or unsupported backup (expected schema version 1).');};
-  if(!m||m.schemaVersion!==1||!isDate(m.exportedAt)||!['sources','progress','tabCategories','annotations'].every(k=>Array.isArray(m[k])))fail();
+  const fail=()=>{throw Error('Invalid or unsupported backup (expected schema version 1 or 2).');};
+  if(!m||![1,2].includes(m.schemaVersion)||!isDate(m.exportedAt)||!['sources','progress','tabCategories','annotations'].every(k=>Array.isArray(m[k])))fail();
   if(!unique(m.sources,'id')||!unique(m.progress,'sourceId')||!unique(m.tabCategories,'id')||!unique(m.annotations,'id'))fail();
   const sources=new Map(m.sources.map(s=>[s.id,s])), cats=new Set(m.tabCategories.map(c=>c.id));
   const timestamps=x=>isDate(x.createdAt)&&isDate(x.updatedAt);
@@ -95,12 +103,12 @@ export function validateManifest(m) {
   if(new Set(m.sources.map(s=>s.fileFingerprint)).size!==m.sources.length)fail();
   if(m.tabCategories.some(c=>!isStr(c.name)||!color(c.color)||!isDate(c.createdAt)||(c.scope!==undefined&&typeof c.scope!=='string')))fail();
   if(m.progress.some(p=>!sources.has(p.sourceId)||!validLocation(p.location,sources.get(p.sourceId).kind)||!isDate(p.updatedAt)||(p.percent!==undefined&&(!Number.isFinite(p.percent)||p.percent<0||p.percent>100))))fail();
-  if(m.annotations.some(a=>!sources.has(a.sourceId)||!validLocation(a.anchor,sources.get(a.sourceId).kind)||!timestamps(a)||! (sources.get(a.sourceId).kind==='epub'?['highlight','tab','comment','bookmark']:['pageNote','tab','bookmark']).includes(a.kind)|| (a.kind==='tab'&&!cats.has(a.categoryId))|| (a.categoryId!==undefined&&!cats.has(a.categoryId))||['textSnippet','body'].some(k=>a[k]!==undefined&&typeof a[k]!=='string')))fail();
+  if(m.annotations.some(a=>!sources.has(a.sourceId)||!validAnnotation(a,sources.get(a.sourceId).kind,m.schemaVersion)||!timestamps(a)|| (a.kind==='tab'&&!cats.has(a.categoryId))|| (a.categoryId!==undefined&&!cats.has(a.categoryId))||['textSnippet','body'].some(k=>a[k]!==undefined&&typeof a[k]!=='string')))fail();
   return Object.fromEntries(['sources','progress','tabCategories','annotations'].map(k=>[k,m[k]]));
 }
 export async function exportBackup(store) {
   const {state,files}=await store.snapshot();
-  const manifest={schemaVersion:1,exportedAt:now(),...state};
+  const manifest={schemaVersion:2,exportedAt:now(),...state};
   validateManifest(manifest);
   const zip=new JSZip();zip.file('manifest.json',JSON.stringify(manifest,null,2));
   for(const s of state.sources){const blob=files.get(s.id);if(!blob)throw Error('Missing local book: '+s.title);zip.file('books/'+s.id,await blob.arrayBuffer());}
