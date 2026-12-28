@@ -49,3 +49,32 @@ test('PDF text anchors round-trip while legacy backups keep their original IDs a
   assert.throws(()=>validateManifest({schemaVersion:2,exportedAt:timestamp,...malformed}),/Invalid/);
   db.close();fresh.close();
 });
+
+test('Tab Studio designs, semantic categories and per-book sets survive backups without replacing annotation IDs',async()=>{
+  const {tabStyle,categoriesForBook}=await import('../src/tab-studio.js');
+  const db=await openStore(uid()),blob=new Blob([makePdf()]),id=uid(),timestamp=now();
+  const source={id,kind:'pdf',title:'Studio',filename:'studio.pdf',fileFingerprint:await fingerprint(blob),createdAt:timestamp,updatedAt:timestamp,tabSetId:'set-one'};
+  const annotation={id:uid(),sourceId:id,kind:'tab',categoryId:'fiction-favourite',anchor:{version:1,format:'pdf',page:1},createdAt:timestamp,updatedAt:timestamp};
+  await db.change((s,f)=>{
+    addSource(s,f,source,blob);s.annotations.push(annotation);
+    s.tabDesigns=[{id:'design-one',name:'Rose',color:'#cb819a',shape:'flag',opacity:65,createdAt:timestamp}];
+    s.tabSets=[{id:'set-one',name:'Romance',categoryIds:['fiction-favourite'],createdAt:timestamp}];
+    s.tabCategories[0].designId='design-one';
+  });
+  const state=await db.read();
+  assert.equal(tabStyle(state.tabCategories[0],state.tabDesigns).color,'#cb819a');
+  assert.deepEqual(categoriesForBook(state,source).map(c=>c.id),['fiction-favourite']);
+  assert.equal(categoriesForBook(state,source,'fiction-theory').length,2);
+  const backup=await readBackup(await exportBackup(db)),fresh=await openStore(uid());
+  await fresh.change((s,f)=>mergeBackup(s,f,backup));assert.deepEqual(await fresh.read(),state);
+  const invalid=structuredClone(state);invalid.tabDesigns[0].shape='invalid';
+  assert.throws(()=>validateManifest({schemaVersion:3,exportedAt:timestamp,...invalid}),/Invalid/);
+  invalid.tabDesigns[0].shape='flag';invalid.sources[0].tabSetId='missing';
+  assert.throws(()=>validateManifest({schemaVersion:3,exportedAt:timestamp,...invalid}),/Invalid/);
+  const conflict=await openStore(uid());
+  await conflict.change(s=>{s.tabDesigns=[{...state.tabDesigns[0],color:'#000000'}];s.tabSets=[];});
+  const baseline=await conflict.read();
+  await assert.rejects(conflict.change((s,f)=>mergeBackup(s,f,backup)),/conflict/i);
+  assert.deepEqual(await conflict.read(),baseline);
+  db.close();fresh.close();conflict.close();
+});

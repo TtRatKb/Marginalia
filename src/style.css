@@ -26,3 +26,23 @@ dialog{max-width:min(620px,calc(100vw - 24px));width:100%;max-height:85dvh;overf
 .pdf-text-content[data-main-rotation="270"]{transform:rotate(270deg) translateX(-100%)}
 #epub-progress{width:clamp(72px,14vw,150px);accent-color:#a34a6c;display:block;margin:4px auto 0}#epub-progress:disabled{opacity:.35}
 .reader-footer{position:relative;flex:none}.reading-main:has(.reader-stage.epub) .selection-bar{position:absolute;bottom:100%;left:0;right:0;z-index:3}
+/* Tab Studio — reusable stationery, independent of semantic categories. */
+.studio-nav{display:flex;gap:7px;flex-wrap:wrap;margin:4px 0 12px}.studio-nav button{flex:1}
+.studio-hint{font-size:.87rem;color:var(--muted);margin:8px 0 16px}
+.studio-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px}
+.studio-form{border:1px solid var(--border);background:#fffaf6;border-radius:12px;padding:13px;display:grid;gap:12px;align-content:start}
+.studio-form-head{display:flex;align-items:center;gap:9px;min-height:28px;word-break:break-word}
+.studio-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.studio-form label{display:grid;gap:5px;font-size:.78rem;color:#6b5352}
+.studio-form input,.studio-form select{min-width:0;width:100%;font-size:.85rem}
+.studio-form input[type=color]{height:38px;padding:4px}
+.studio-form input[type=range]{accent-color:#a34a6c;padding:0;min-height:36px}
+.studio-actions{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.studio-checks{border:1px solid var(--border);border-radius:8px;padding:10px;display:grid;gap:8px;min-width:0}.studio-checks legend{font-size:.75rem;color:var(--muted)}
+.studio-form .studio-check{display:flex;align-items:center;gap:7px}.studio-check input{width:auto;accent-color:#a34a6c}.studio-check .tab-swatch{flex:none}
+.tab-swatch{display:inline-block;width:28px;height:20px;background:var(--tab-color);opacity:var(--tab-opacity);border:1px solid #0002;flex:none}
+.shape-rounded{border-radius:3px 8px 8px 3px}.shape-flag{clip-path:polygon(0 0,100% 0,78% 50%,100% 100%,0 100%)}.shape-ribbon{clip-path:polygon(0 0,100% 0,100% 100%,50% 73%,0 100%)}.shape-square{border-radius:0}
+.tab-rail{flex:0 0 38px;display:flex;flex-direction:column;align-items:center;gap:4px;overflow-y:auto;overflow-x:hidden;padding:7px 2px;background:#e9e1d9}
+.edge-tab{background:transparent;border:0;padding:5px 2px;min-height:34px;width:34px;display:grid;place-items:center;border-radius:4px}.edge-tab:hover,.edge-tab:focus-visible{background:#d7c6bb}
+.book-tab-set{display:grid;gap:4px;font-size:.78rem;color:var(--muted);margin:12px 0}.book-tab-set select{max-width:100%;font-size:.85rem}
+@media(max-width:600px){.tab-rail{flex-basis:34px}.edge-tab{width:30px}.edge-tab .tab-swatch{width:25px}}

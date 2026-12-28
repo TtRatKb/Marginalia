@@ -1,4 +1,5 @@
 import JSZip from 'jszip';
+import {validTabDesign,validTabSet} from './tab-studio.js';
 
 export const MAX_BOOK = 100 * 1024 * 1024;
 export const MAX_BACKUP = 500 * 1024 * 1024;
@@ -89,26 +90,31 @@ function validPdfTextAnchor(a){
   return a?.format==='pdf'&&a.version===2&&Number.isSafeInteger(a.page)&&a.page>=1&&Array.isArray(a.rects)&&a.rects.length>0&&a.rects.length<=512&&a.rects.every(r=>r&&['left','top','right','bottom'].every(k=>Number.isFinite(r[k])&&r[k]>=0&&r[k]<=1)&&r.left<r.right&&r.top<r.bottom);
 }
 function validAnnotation(a,kind,schema){
-  if(kind==='pdf'&&a.anchor?.version===2)return schema===2&&validPdfTextAnchor(a.anchor)&&['highlight','comment','tab'].includes(a.kind)&&isStr(a.textSnippet);
+  if(kind==='pdf'&&a.anchor?.version===2)return schema>=2&&validPdfTextAnchor(a.anchor)&&['highlight','comment','tab'].includes(a.kind)&&isStr(a.textSnippet);
   return validLocation(a.anchor,kind)&&(kind==='epub'?['highlight','tab','comment','bookmark']:['pageNote','tab','bookmark']).includes(a.kind);
 }
 function unique(items,key){return items.every(x=>x&&isId(x[key]))&&new Set(items.map(x=>x[key])).size===items.length;}
 export function validateManifest(m) {
-  const fail=()=>{throw Error('Invalid or unsupported backup (expected schema version 1 or 2).');};
-  if(!m||![1,2].includes(m.schemaVersion)||!isDate(m.exportedAt)||!['sources','progress','tabCategories','annotations'].every(k=>Array.isArray(m[k])))fail();
+  const fail=()=>{throw Error('Invalid or unsupported backup (expected schema version 1, 2 or 3).');};
+  if(!m||![1,2,3].includes(m.schemaVersion)||!isDate(m.exportedAt)||!['sources','progress','tabCategories','annotations'].every(k=>Array.isArray(m[k])))fail();
   if(!unique(m.sources,'id')||!unique(m.progress,'sourceId')||!unique(m.tabCategories,'id')||!unique(m.annotations,'id'))fail();
   const sources=new Map(m.sources.map(s=>[s.id,s])), cats=new Set(m.tabCategories.map(c=>c.id));
+  const studio=m.schemaVersion===3;
+  if(studio&&(!Array.isArray(m.tabDesigns)||!Array.isArray(m.tabSets)||!unique(m.tabDesigns,'id')||!unique(m.tabSets,'id')||m.tabDesigns.some(d=>!validTabDesign(d)||!isDate(d.createdAt))||m.tabSets.some(s=>!validTabSet(s,cats)||!isDate(s.createdAt))))fail();
+  if(!studio&&(m.tabDesigns!==undefined||m.tabSets!==undefined))fail();
+  const designs=new Set((m.tabDesigns||[]).map(d=>d.id)),sets=new Set((m.tabSets||[]).map(s=>s.id));
+  if(m.tabCategories.some(c=>c.designId!==undefined&&!designs.has(c.designId))||m.sources.some(s=>s.tabSetId!==undefined&&!sets.has(s.tabSetId)))fail();
   const timestamps=x=>isDate(x.createdAt)&&isDate(x.updatedAt);
   if(m.sources.some(s=>!['epub','pdf'].includes(s.kind)||!isStr(s.title)||!isStr(s.filename)||!/^[a-f0-9]{64}$/.test(s.fileFingerprint)||!timestamps(s)|| (s.author!==undefined&&typeof s.author!=='string') || (s.cover!==undefined&&!(typeof s.cover==='string'&&/^data:image\/(png|jpeg|webp|gif);base64,/.test(s.cover)))))fail();
   if(new Set(m.sources.map(s=>s.fileFingerprint)).size!==m.sources.length)fail();
   if(m.tabCategories.some(c=>!isStr(c.name)||!color(c.color)||!isDate(c.createdAt)||(c.scope!==undefined&&typeof c.scope!=='string')))fail();
   if(m.progress.some(p=>!sources.has(p.sourceId)||!validLocation(p.location,sources.get(p.sourceId).kind)||!isDate(p.updatedAt)||(p.percent!==undefined&&(!Number.isFinite(p.percent)||p.percent<0||p.percent>100))))fail();
   if(m.annotations.some(a=>!sources.has(a.sourceId)||!validAnnotation(a,sources.get(a.sourceId).kind,m.schemaVersion)||!timestamps(a)|| (a.kind==='tab'&&!cats.has(a.categoryId))|| (a.categoryId!==undefined&&!cats.has(a.categoryId))||['textSnippet','body'].some(k=>a[k]!==undefined&&typeof a[k]!=='string')))fail();
-  return Object.fromEntries(['sources','progress','tabCategories','annotations'].map(k=>[k,m[k]]));
+  return Object.fromEntries(['sources','progress','tabCategories','annotations',...(studio?['tabDesigns','tabSets']:[])].map(k=>[k,m[k]]));
 }
 export async function exportBackup(store) {
   const {state,files}=await store.snapshot();
-  const manifest={schemaVersion:2,exportedAt:now(),...state};
+  const manifest={schemaVersion:state.tabDesigns||state.tabSets?3:2,exportedAt:now(),...state};
   validateManifest(manifest);
   const zip=new JSZip();zip.file('manifest.json',JSON.stringify(manifest,null,2));
   for(const s of state.sources){const blob=files.get(s.id);if(!blob)throw Error('Missing local book: '+s.title);zip.file('books/'+s.id,await blob.arrayBuffer());}
@@ -133,10 +139,22 @@ export function mergeBackup(state,files,backup) {
   const {data,files:incoming}=backup;
   if(data.sources.some(s=>state.sources.some(old=>old.id===s.id||old.fileFingerprint===s.fileFingerprint)))throw Error('Backup contains a book already in this library. Nothing was restored.');
   if(data.annotations.some(a=>state.annotations.some(old=>old.id===a.id)))throw Error('Annotation ID conflict. Nothing was restored.');
-  const pristine=!state.sources.length&&!state.annotations.length&&state.tabCategories.every(c=>defaults().tabCategories.some(d=>d.id===c.id&&d.name===c.name&&d.color===c.color&&d.scope===c.scope));
+  const pristine=!state.sources.length&&!state.annotations.length&&!state.tabDesigns?.length&&!state.tabSets?.length&&state.tabCategories.every(c=>defaults().tabCategories.some(d=>d.id===c.id&&d.name===c.name&&d.color===c.color&&d.scope===c.scope&&!c.designId));
   for(const c of data.tabCategories){
     const existing=state.tabCategories.find(x=>x.id===c.id);
-    if(existing&&!pristine&&['name','color','scope'].some(k=>existing[k]!==c[k]))throw Error('Tab category conflict. Nothing was restored.');
+    if(existing&&!pristine&&['name','color','scope','designId'].some(k=>existing[k]!==c[k]))throw Error('Tab category conflict. Nothing was restored.');
+  }
+  for(const [key,fields] of [['tabDesigns',['name','color','shape','opacity']],['tabSets',['name','categoryIds']]]){
+    for(const entry of data[key]||[]){
+      const old=state[key]?.find(x=>x.id===entry.id);
+      if(old&&fields.some(k=>JSON.stringify(old[k])!==JSON.stringify(entry[k])))throw Error('Tab Studio conflict. Nothing was restored.');
+    }
+  }
+  if(data.tabDesigns||state.tabDesigns){
+    for(const key of ['tabDesigns','tabSets']){
+      state[key]??=[];
+      for(const entry of data[key]||[])if(!state[key].some(x=>x.id===entry.id))state[key].push(entry);
+    }
   }
   if(pristine)state.tabCategories=data.tabCategories;
   else for(const c of data.tabCategories)if(!state.tabCategories.some(x=>x.id===c.id))state.tabCategories.push(c);

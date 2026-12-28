@@ -1,5 +1,6 @@
 import './style.css';
 import {openStore,now,uid,detectBook,fingerprint,addSource,removeSource,saveProgress,exportBackup,readBackup,mergeBackup} from './store.js';
+import {tabStyle,effectiveCategories,initStudio,categoriesForBook,shapes,validTabDesign,validTabSet} from './tab-studio.js';
 import {inspectBook,createEpubReader,createPdfReader} from './readers.js';
 
 const app=document.querySelector('#app');
@@ -30,7 +31,7 @@ function shell(content){
 function brand(){return '<span class="brand-mark" aria-hidden="true">m.</span><span class="wordmark">Marginalia</span>';}
 function library(){
   source=null;selection=null;position=null;
-  shell(`<header class="topbar"><a class="brand" href="#library">${brand()}</a><div class="top-actions"><button data-action="categories" class="quiet">Tab categories</button><button data-action="backup" class="quiet">Backup</button><button data-action="import" class="primary">＋ Import book</button></div></header>
+  shell(`<header class="topbar"><a class="brand" href="#library">${brand()}</a><div class="top-actions"><button data-action="categories" class="quiet">Tab Studio</button><button data-action="backup" class="quiet">Backup</button><button data-action="import" class="primary">＋ Import book</button></div></header>
   <main class="library"><section class="library-intro"><div><p class="eyebrow">YOUR PERSONAL LIBRARY</p><h1>A place for your thoughts.</h1><p>Read, mark the moments that matter, and return to them anytime.</p></div><div class="library-count"><strong>${state.sources.length}</strong><span> ${state.sources.length===1?'book':'books'} in your library</span></div></section>
   <section id="continue"></section>
   <section class="collection"><div class="collection-head"><h2>All books</h2><div class="filters"><label class="sr-only" for="search">Search titles</label><input id="search" type="search" placeholder="Search titles…" value="${esc(search)}"><select id="format" aria-label="Filter format"><option value="all">All formats</option><option value="epub">EPUB</option><option value="pdf">PDF</option></select></div></div><div id="books" class="books"></div></section>
@@ -60,13 +61,69 @@ function dialog(title,content){
   const d=$('#dialog');if(d.open)d.close();
   d.innerHTML=`<div class="dialog-head"><h2>${esc(title)}</h2><button class="icon" data-action="close-dialog" aria-label="Close dialog">×</button></div><div id="dialogNotice" role="status" hidden></div>${content}`;d.showModal();return d;
 }
-function categories(){
-  const rows=state.tabCategories.map(c=>`<form class="category-row" data-category="${c.id}"><input aria-label="Category name" name="name" required maxlength="80" value="${esc(c.name)}"><input type="color" aria-label="Category color" name="color" value="${c.color}"><input aria-label="Category group" name="scope" placeholder="Group" maxlength="80" value="${esc(c.scope)}"><button type="submit" class="quiet">Save</button></form>`).join('');
-  const d=dialog('Tab categories',`<p>Reusable categories keep their meaning when you change colors. Changes apply to existing tabs.</p><div class="category-list">${rows||'<p>No categories yet.</p>'}</div><h3>New category</h3><form id="new-category" class="category-row"><input required name="name" aria-label="New category name" placeholder="Name" maxlength="80"><input type="color" name="color" aria-label="New category color" value="#b96a82"><input name="scope" aria-label="New category group" placeholder="Group" maxlength="80"><button type="submit" class="primary">Add</button></form>`);
-  d.querySelectorAll('form').forEach(f=>f.onsubmit=async e=>{
-    e.preventDefault();const values=new FormData(f);const name=values.get('name').trim();if(!name)return;
-    try{await change(st=>{const c=st.tabCategories.find(c=>c.id===f.dataset.category);const fields={name,color:values.get('color'),scope:values.get('scope').trim()};if(c)Object.assign(c,fields);else st.tabCategories.push({id:uid(),createdAt:now(),...fields});});if(source)renderAnnotations();categories();message('Category saved.');}catch(e){error(e);}
+function tabSwatch(style){
+  return `<span aria-hidden="true" class="tab-swatch shape-${style.shape}" style="--tab-color:${style.color};--tab-opacity:${style.opacity/100}"></span>`;
+}
+function studio(section='categories'){
+  const designs=state.tabDesigns||[],sets=state.tabSets||[];
+  const designOptions=id=>'<option value="">Individual color</option>'+designs.map(d=>`<option value="${d.id}" ${d.id===id?'selected':''}>${esc(d.name)}</option>`).join('');
+  const categoryForm=c=>`<form class="studio-form" data-id="${c?.id||''}">
+    <div class="studio-form-head">${tabSwatch(tabStyle(c,designs))}<strong>${c?esc(c.name):'New category'}</strong></div>
+    <div class="studio-fields"><label>Name<input name="name" required maxlength="80" value="${esc(c?.name)}"></label><label>Group<input name="scope" maxlength="80" value="${esc(c?.scope)}"></label>
+    <label>Design<select name="designId">${designOptions(c?.designId)}</select></label><label>Individual color<input type="color" name="color" value="${c?.color||'#b96a82'}"></label></div>
+    <button class="${c?'quiet':'primary'}" type="submit">${c?'Save category':'Add category'}</button></form>`;
+  const designForm=d=>`<form class="studio-form" data-id="${d?.id||''}">
+    <div class="studio-form-head">${tabSwatch(d||tabStyle())}<strong>${d?esc(d.name):'New design'}</strong></div>
+    <div class="studio-fields"><label>Name<input name="name" required maxlength="80" value="${esc(d?.name)}"></label><label>Shape<select name="shape">${shapes.map(shape=>`<option value="${shape}" ${shape===(d?.shape||'rounded')?'selected':''}>${shape[0].toUpperCase()+shape.slice(1)}</option>`).join('')}</select></label>
+    <label>Color<input type="color" name="color" value="${d?.color||'#b96a82'}"></label><label>Opacity <span class="opacity-value">${d?.opacity??100}%</span><input name="opacity" type="range" min="25" max="100" step="5" value="${d?.opacity??100}"></label></div>
+    <div class="studio-actions"><button class="${d?'quiet':'primary'}" type="submit">${d?'Save design':'Add design'}</button>${d?`<button class="link danger" type="button" data-action="delete-design" data-id="${d.id}">Delete</button>`:''}</div></form>`;
+  const setForm=set=>`<form class="studio-form" data-id="${set?.id||''}"><div class="studio-form-head"><strong>${set?esc(set.name):'New set'}</strong></div><label>Name<input name="name" maxlength="80" required value="${esc(set?.name)}"></label><fieldset class="studio-checks"><legend>Categories in this set</legend>${state.tabCategories.map(c=>`<label class="studio-check"><input type="checkbox" name="categoryIds" value="${c.id}" ${set?.categoryIds.includes(c.id)?'checked':''}>${tabSwatch(tabStyle(c,designs))}<span>${esc(c.name)}</span></label>`).join('')}</fieldset><div class="studio-actions"><button type="submit" class="${set?'quiet':'primary'}">${set?'Save set':'Add set'}</button>${set?`<button class="link danger" type="button" data-action="delete-set" data-id="${set.id}">Delete</button>`:''}</div></form>`;
+  const panels={categories:{text:'Categories describe what a passage means. Choose an individual color or link a reusable design.',forms:state.tabCategories.map(categoryForm).join('')+categoryForm()},designs:{text:'Create reusable flags, ribbons and other tabs. Changes apply to every linked category.',forms:designs.map(designForm).join('')+designForm()},sets:{text:'Bundle categories into reusable sets. Choose a set in any book to shorten its tab-category picker.',forms:sets.map(setForm).join('')+setForm()}};
+  const d=dialog('Tab Studio',`<nav class="studio-nav" aria-label="Tab Studio sections">${['categories','designs','sets'].map(k=>`<button type="button" data-action="studio-section" data-id="${k}" class="${section===k?'primary':'quiet'}" aria-pressed="${section===k}">${k[0].toUpperCase()+k.slice(1)}</button>`).join('')}</nav><p class="studio-hint">${panels[section].text}</p><div class="studio-grid">${panels[section].forms}</div>`);
+  d.querySelectorAll('.studio-form').forEach(f=>{
+    f.oninput=()=>{
+      if(section==='sets')return;
+      const values=new FormData(f),selected=designs.find(d=>d.id===values.get('designId'));
+      const style=section==='designs'?{color:values.get('color'),shape:values.get('shape'),opacity:Number(values.get('opacity'))}:selected||{color:values.get('color'),shape:'rounded',opacity:100};
+      f.querySelector('.tab-swatch').outerHTML=tabSwatch(style);
+      const opacity=f.querySelector('.opacity-value');if(opacity)opacity.textContent=style.opacity+'%';
+    };
+    f.onsubmit=async e=>{
+      e.preventDefault();const values=new FormData(f),name=values.get('name').trim();if(!name){error(Error('Please enter a name.'));return;}
+      try{
+        await change(st=>{
+          const id=f.dataset.id;
+          if(section==='categories'){
+            const fields={name,color:values.get('color'),scope:values.get('scope').trim()};
+            const designId=values.get('designId');
+            if(designId){if(!st.tabDesigns?.some(d=>d.id===designId))throw Error('Design no longer exists.');fields.designId=designId;}
+            const c=st.tabCategories.find(c=>c.id===id);
+            if(id&&!c)throw Error('Category no longer exists.');
+            if(c){Object.assign(c,fields);if(!designId)delete c.designId;}else st.tabCategories.push({id:uid(),createdAt:now(),...fields});
+          }else{
+            initStudio(st);
+            const fields=section==='designs'?{name,color:values.get('color'),shape:values.get('shape'),opacity:Number(values.get('opacity'))}:{name,categoryIds:values.getAll('categoryIds')};
+            if(section==='designs'?!validTabDesign(fields):!validTabSet(fields,new Set(st.tabCategories.map(c=>c.id))))throw Error(section==='designs'?'Invalid design.':'Choose at least one category.');
+            const list=section==='designs'?st.tabDesigns:st.tabSets,old=list.find(x=>x.id===id);
+            if(id&&!old)throw Error('Item no longer exists.');
+            if(old)Object.assign(old,fields);else list.push({id:uid(),createdAt:now(),...fields});
+          }
+        });if(source)renderAnnotations();studio(section);message('Saved.');
+      }catch(e){error(e);}
+    };
   });
+}
+async function deleteStudioItem(kind,id){
+  if(!confirm('Delete this '+kind+'?'))return;
+  await change(st=>{
+    if(kind==='design'){
+      if(st.tabCategories.some(c=>c.designId===id))throw Error('Unlink this design from its categories before deleting it.');
+      st.tabDesigns=st.tabDesigns.filter(d=>d.id!==id);
+    }else{
+      if(st.sources.some(s=>s.tabSetId===id))throw Error('Unassign this set from your books before deleting it.');
+      st.tabSets=st.tabSets.filter(s=>s.id!==id);
+    }
+  });if(source)renderAnnotations();studio(kind==='design'?'designs':'sets');
 }
 function backupDialog(){
   dialog('Your data, yours to keep',`<p>Download a ZIP containing your books, reading positions, notes, tabs and categories. Store it somewhere safe.</p><p>Restoring adds books without overwriting existing data. Duplicate books or conflicting categories cause the entire restore to stop. Use an empty library to restore a complete backup.</p><div class="dialog-actions"><button data-action="restore" class="quiet">Restore ZIP</button><button data-action="export" class="primary">Export full backup</button></div>`);
@@ -84,10 +141,10 @@ async function openBook(id){
   const token=++epoch;reader?.destroy();reader=null;source=s;position=progressOf(id)?.location;selection=null;let currentChapter;
   shell(`<header class="topbar reader-top"><button data-action="library" class="quiet">← <span>Library</span></button><div class="reader-title"><strong>${esc(s.title)}</strong><small>${esc(s.author||s.kind.toUpperCase())}</small></div><button data-action="toggle-notes" class="quiet">Annotations <span id="noteCount">0</span></button></header>
   <main class="reading-layout"><section class="reading-main"><div class="reader-tools">${s.kind==='epub'?'<label>Font <select id="font"><option value="80">80%</option><option value="100">100%</option><option value="110">110%</option><option value="125">125%</option><option value="150">150%</option><option value="175">175%</option><option value="200">200%</option></select></label><label>Theme <select id="theme"><option value="warm">Warm</option><option value="light">Light</option><option value="dark">Dark</option></select></label><select id="chapters" aria-label="Chapters" hidden></select>':'<label>Zoom <select id="zoom"><option value="0">Fit width</option><option value=".75">75%</option><option value="1">100%</option><option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option></select></label><button data-action="page-note" class="quiet">＋ Page note / tab</button>'}<button data-action="bookmark" class="quiet" title="Bookmark current location">☆ Bookmark</button></div>
-  <div class="reader-stage ${s.kind}" id="stage"><div class="loading" id="readerLoading">Opening your book…</div><div id="readerHost" data-theme="${settings.theme}"></div></div>
+  <div class="reader-stage ${s.kind}" id="stage"><div class="loading" id="readerLoading">Opening your book…</div><div id="readerHost" data-theme="${settings.theme}"></div><nav id="tabRail" class="tab-rail" aria-label="Book tabs"></nav></div>
   <div class="reader-footer"><div id="selection" class="selection-bar" hidden><span id="selectionText"></span><button data-action="annotate" class="primary">Annotate selection</button><button class="icon" data-action="clear-selection" aria-label="Clear selection">×</button></div>
   <div class="reader-nav"><button data-action="prev" class="quiet" disabled>← Previous</button><div class="position"><span id="position">Opening…</span>${s.kind==='pdf'?'<form id="page-form" hidden><input id="page-number" type="number" min="1" aria-label="Go to page" required><button class="quiet">Go</button></form>':'<input id="epub-progress" type="range" min="0" max="100" value="0" aria-label="Jump to reading percentage" disabled>'}</div><button data-action="next" class="quiet" disabled>Next →</button></div></div></section>
-  <aside class="notes-panel" id="notesPanel"><div class="notes-head"><div><p class="eyebrow">MARGINS</p><h2>Annotations</h2></div><button data-action="toggle-notes" class="icon close-notes" aria-label="Close annotations">×</button></div><p class="notes-hint">${s.kind==='epub'?'Select a passage to highlight, tab or comment.':'Select text to highlight, tab or comment. Page notes also work without selectable text.'}</p><button class="link" data-action="categories">Manage tab categories</button><div id="notesList"></div></aside></main>`);
+  <aside class="notes-panel" id="notesPanel"><div class="notes-head"><div><p class="eyebrow">MARGINS</p><h2>Annotations</h2></div><button data-action="toggle-notes" class="icon close-notes" aria-label="Close annotations">×</button></div><p class="notes-hint">${s.kind==='epub'?'Select a passage to highlight, tab or comment.':'Select text to highlight, tab or comment. Page notes also work without selectable text.'}</p><button class="link" data-action="categories">Tab Studio</button><label class="book-tab-set">Tab set<select id="bookTabSet" aria-label="Book tab set"></select></label><div id="notesList"></div></aside></main>`);
   if(s.kind==='epub'){
     $('#font').value=String(settings.font);$('#theme').value=settings.theme;
     $('#font').onchange=e=>{settings.font=Number(e.target.value);prefs();reader?.font(settings.font);};
@@ -98,6 +155,7 @@ async function openBook(id){
     $('#zoom').onchange=e=>runReader(()=>reader.zoom(Number(e.target.value)));
     $('#page-form').onsubmit=e=>{e.preventDefault();runReader(()=>reader.jump({page:Number($('#page-number').value)}));};
   }
+  $('#bookTabSet').onchange=async e=>{const setId=e.target.value;try{await change(st=>{const book=st.sources.find(b=>b.id===id);if(!book)throw Error('Book no longer exists.');if(setId){if(!st.tabSets?.some(s=>s.id===setId))throw Error('Tab set no longer exists.');book.tabSetId=setId;}else delete book.tabSetId;});renderAnnotations();}catch(e){error(e);renderAnnotations();}};
   renderAnnotations();
   const syncChapter=()=>{const select=$('#chapters');if(!select||!currentChapter)return;const candidates=[...select.options].filter(o=>o.value.split('#')[0]===currentChapter.split('#')[0]);select.value=candidates.length===1?candidates[0].value:'';};
   const onPosition=(loc,percent,start,end,pages,href)=>{
@@ -131,16 +189,19 @@ function renderAnnotations(){
   if(!source||!$('#notesList'))return;
   const items=state.annotations.filter(a=>a.sourceId===source.id);
   $('#noteCount').textContent=items.length;
-  const category=id=>state.tabCategories.find(c=>c.id===id);
+  const effective=effectiveCategories(state),category=id=>effective.find(c=>c.id===id),book=state.sources.find(s=>s.id===source.id);
+  const selector=$('#bookTabSet');
+  if(selector){selector.innerHTML='<option value="">All categories</option>'+(state.tabSets||[]).map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join('');selector.value=book?.tabSetId||'';}
+  $('#tabRail').innerHTML=items.filter(a=>a.kind==='tab').map(a=>{const c=category(a.categoryId),label=c?.name||'Tab';return `<button class="edge-tab" data-action="jump" data-id="${a.id}" aria-label="Jump to tab: ${esc(label)}" title="${esc(label+': '+(a.textSnippet||a.body||'Saved location'))}">${tabSwatch(tabStyle(c,state.tabDesigns))}</button>`;}).join('');
   $('#notesList').innerHTML=items.length?items.map(a=>`<article class="annotation" style="--annotation-color:${category(a.categoryId)?.color||'#b9a29a'}"><div class="annotation-kind"><span>${esc(category(a.categoryId)?.name||labels[a.kind])}</span><small>${a.anchor.format==='pdf'?'Page '+a.anchor.page:date(a.createdAt)}</small></div><button class="annotation-jump" data-action="jump" data-id="${a.id}">${a.textSnippet?'<q>'+esc(a.textSnippet)+'</q>':esc(a.kind==='bookmark'?'Saved location':a.body||'Jump to location')}</button>${a.body&&a.textSnippet?'<p>'+esc(a.body)+'</p>':''}<div class="annotation-actions"><button class="link" data-action="jump" data-id="${a.id}">Go to location</button>${['comment','pageNote','tab'].includes(a.kind)?`<button class="link" data-action="edit-note" data-id="${a.id}">Edit</button>`:''}<button class="link danger" data-action="delete-note" data-id="${a.id}">Delete</button></div></article>`).join(''):'<div class="notes-empty">No annotations yet. Keep something worth remembering.</div>';
-  reader?.annotations(items,state.tabCategories);
+  reader?.annotations(items,effective);
 }
 function annotate(existing,forcePage=false){
   if(!source||!position)return;
   const selected=forcePage?null:selection;
   const anchor=existing?.anchor||selected?.anchor||position, text=existing?existing.textSnippet:selected?.text;
   const kinds=existing?[existing.kind]:source.kind==='epub'||anchor.version===2?['highlight','tab','comment']:['pageNote','tab'];
-  const options=state.tabCategories.map(c=>`<option value="${c.id}" ${existing?.categoryId===c.id?'selected':''}>${esc(c.scope?c.scope+' · ':'')}${esc(c.name)}</option>`).join('');
+  const options=categoriesForBook(state,state.sources.find(s=>s.id===source.id),existing?.categoryId).map(c=>`<option value="${c.id}" ${existing?.categoryId===c.id?'selected':''}>${esc(c.scope?c.scope+' · ':'')}${esc(c.name)}</option>`).join('');
   const d=dialog(existing?'Edit annotation':'Add annotation',`${text?'<blockquote>'+esc(text)+'</blockquote>':'<p>Page '+anchor.page+'</p>'}<form id="annotationForm"><label>Type<select name="kind">${kinds.map(k=>`<option value="${k}">${labels[k]}</option>`).join('')}</select></label><label id="categoryField">Tab category<select name="category">${options}</select></label><label id="bodyField">Your note<textarea name="body" rows="4" placeholder="What are you thinking?">${esc(existing?.body)}</textarea></label><div class="dialog-actions"><button class="primary" type="submit">Save annotation</button></div></form>`);
   const f=d.querySelector('form'), sync=()=>{const k=f.elements.kind.value;$('#categoryField').hidden=k!=='tab';$('#bodyField').hidden=k==='highlight';f.elements.body.required=['comment','pageNote'].includes(k);f.elements.category.required=k==='tab';};
   f.elements.kind.onchange=sync;sync();
@@ -166,7 +227,10 @@ app.addEventListener('click',async e=>{
       case 'backup':backupDialog();break;
       case 'restore':$('#dialog').close();$('#restoreInput').click();break;
       case 'export':await download();break;
-      case 'categories':categories();break;
+      case 'categories':studio();break;
+      case 'studio-section':studio(id);break;
+      case 'delete-design':await deleteStudioItem('design',id);break;
+      case 'delete-set':await deleteStudioItem('set',id);break;
       case 'close-dialog':$('#dialog').close();break;
       case 'toggle-notes':$('#notesPanel').classList.toggle('open');break;
       case 'prev':await runReader(()=>reader.prev());break;
