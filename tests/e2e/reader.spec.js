@@ -10,6 +10,7 @@ test('EPUB selection, independent annotations, resume, PDF page note and backup 
   const passage=page.frameLocator('#readerHost iframe').locator('#quote');
   await expect(passage).toBeVisible();
   const choose=async()=>{
+    await expect(page.locator('#dialog')).not.toBeVisible();
     await passage.evaluate(el=>{const sel=el.ownerDocument.getSelection();sel.removeAllRanges();const r=el.ownerDocument.createRange();r.selectNodeContents(el);sel.addRange(r);el.ownerDocument.dispatchEvent(new Event('selectionchange'));});
     await page.getByRole('button',{name:'Annotate selection'}).click();
   };
@@ -52,6 +53,7 @@ test('PDF text selection, exact marks, zoom, navigation and backup restore',asyn
   await expect(word).toHaveCount(1);
   await expect(page.locator('#position')).toHaveText('Page 1 of 2');
   const choose=async(resize=false)=>{
+    await expect(page.locator('#dialog')).not.toBeVisible();
     await expect(page.locator('.pdf-sheet')).toHaveAttribute('data-ready-page','1');
     await word.evaluate(el=>{const sel=window.getSelection(),r=document.createRange();r.setStart(el.firstChild,2);r.setEnd(el.firstChild,6);sel.removeAllRanges();sel.addRange(r);document.dispatchEvent(new Event('selectionchange'));});
     await expect(page.locator('#selectionText')).toHaveText('test');
