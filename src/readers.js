@@ -119,7 +119,7 @@ function pdfSelection(layer, sheet, page) {
 }
 export async function createPdfReader({blob,host,initial,onPosition,onError,onSelection,onTextAvailability,onSelectionCleared}){
   const pdf=await pdfModule(),doc=await pdfBook(blob);
-  let page=Math.min(initial?.page||1,doc.numPages), zoom=0, alive=true, renderTask, textTask, epoch=0, readyPage=0, items=[],categories=[],lastWidth=host.clientWidth;
+  let page=Math.min(initial?.page||1,doc.numPages), zoom=0, alive=true, renderTask, textTask, epoch=0, readyPage=0, items=[],categories=[],lastWidth=host.getBoundingClientRect().width;
   const sheet=document.createElement('div');sheet.className='pdf-sheet';
   const canvas=document.createElement('canvas');canvas.setAttribute('aria-label','PDF page');
   const marks=document.createElement('div');marks.className='pdf-marks';marks.setAttribute('aria-hidden','true');
@@ -150,10 +150,10 @@ export async function createPdfReader({blob,host,initial,onPosition,onError,onSe
   document.addEventListener('selectionchange',capture);
   sheet.addEventListener('pointerup',capture);sheet.addEventListener('keyup',capture);
   // A new click in the page dismisses the previous selection; clicking the toolbar does not.
-  sheet.addEventListener('pointerdown',()=>onSelectionCleared?.());
-  async function render(){
+  sheet.addEventListener('click',()=>{if(window.getSelection()?.isCollapsed)onSelectionCleared?.();});
+  async function render(preserveSelection=false){
     const token=++epoch,requestedPage=page;
-    readyPage=0;clearSelection();onSelectionCleared?.();textTask?.cancel();layer.replaceChildren();marks.replaceChildren();
+    readyPage=0;delete sheet.dataset.readyPage;clearSelection();if(!preserveSelection)onSelectionCleared?.();textTask?.cancel();layer.replaceChildren();marks.replaceChildren();
     if(renderTask){renderTask.cancel();try{await renderTask.promise;}catch{}}
     const p=await doc.getPage(requestedPage);if(!alive||token!==epoch)return;
     const base=p.getViewport({scale:1});
@@ -174,10 +174,10 @@ export async function createPdfReader({blob,host,initial,onPosition,onError,onSe
       textTask=task;await task.render();hasText=task.textContentItemsStr.some(t=>t.trim());
     }catch(e){if(alive&&token===epoch)layer.replaceChildren();}
     if(!alive||token!==epoch)return;
-    readyPage=requestedPage;paint();onTextAvailability?.(hasText);
+    readyPage=requestedPage;sheet.dataset.readyPage=String(readyPage);paint();onTextAvailability?.(hasText);
     onPosition({version:1,format:'pdf',page:requestedPage},Math.round(requestedPage/doc.numPages*100),requestedPage===1,requestedPage===doc.numPages,doc.numPages);
   }
-  const resize=new ResizeObserver(()=>{const width=host.clientWidth;if(width===lastWidth)return;lastWidth=width;if(!zoom&&alive)render().catch(onError);});
+  const resize=new ResizeObserver(()=>{const width=host.getBoundingClientRect().width;if(width===lastWidth)return;lastWidth=width;if(!zoom&&alive)render(true).catch(onError);});
   function destroy(){alive=false;resize.disconnect();document.removeEventListener('selectionchange',capture);clearSelection();textTask?.cancel();renderTask?.cancel();doc.destroy().catch(()=>{});}
   try{await render();resize.observe(host);}catch(e){destroy();throw e;}
   async function jump(anchor){

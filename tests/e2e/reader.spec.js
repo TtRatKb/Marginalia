@@ -51,9 +51,11 @@ test('PDF text selection, exact marks, zoom, navigation and backup restore',asyn
   const marks=page.locator('.pdf-mark');
   await expect(word).toHaveCount(1);
   await expect(page.locator('#position')).toHaveText('Page 1 of 2');
-  const choose=async()=>{
+  const choose=async(resize=false)=>{
+    await expect(page.locator('.pdf-sheet')).toHaveAttribute('data-ready-page','1');
     await word.evaluate(el=>{const sel=window.getSelection(),r=document.createRange();r.setStart(el.firstChild,2);r.setEnd(el.firstChild,6);sel.removeAllRanges();sel.addRange(r);document.dispatchEvent(new Event('selectionchange'));});
     await expect(page.locator('#selectionText')).toHaveText('test');
+    if(resize){const oldWidth=await page.locator('.pdf-sheet').evaluate(el=>el.clientWidth);await page.setViewportSize({width:1100,height:730});await expect.poll(()=>page.locator('.pdf-sheet').evaluate(el=>el.clientWidth)).not.toBe(oldWidth);await expect(page.locator('.pdf-sheet')).toHaveAttribute('data-ready-page','1');await expect(page.locator('#selectionText')).toHaveText('test');}
     await page.getByRole('button',{name:'Annotate selection'}).click();
   };
   await choose();await page.getByRole('button',{name:'Save annotation'}).click();
@@ -66,7 +68,7 @@ test('PDF text selection, exact marks, zoom, navigation and backup restore',asyn
     return Math.max(...['left','right','top','bottom'].map(k=>Math.abs(a[k]-b[k])));
   });
   expect(geometry).toBeLessThan(2);
-  await choose();await page.locator('[name=kind]').selectOption('comment');await page.locator('[name=body]').fill('PDF precise comment');await page.getByRole('button',{name:'Save annotation'}).click();
+  await choose(true);await page.locator('[name=kind]').selectOption('comment');await page.locator('[name=body]').fill('PDF precise comment');await page.getByRole('button',{name:'Save annotation'}).click();
   await choose();await page.locator('[name=kind]').selectOption('tab');await page.getByRole('button',{name:'Save annotation'}).click();
   await expect(marks).toHaveCount(3);
   await page.locator('#zoom').selectOption('1.5');await expect(marks).toHaveCount(3);expect(await markRect()).toEqual(original);
