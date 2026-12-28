@@ -110,3 +110,48 @@ test('Rotated PDF uses page-aligned anchors and blank pages retain page notes',a
   await page.getByRole('button',{name:'Save annotation'}).click();
   await expect(page.getByText('Blank page note')).toBeVisible();
 });
+
+test('EPUB recovers a shifted CFI by quote, leaves missing quotes intact, and navigates by chapter and progress',async({page})=>{
+  await page.goto('/');
+  await page.locator('#bookInput').setInputFiles({name:'anchors.epub',mimeType:'application/epub+zip',buffer:Buffer.from(await makeEpub({duplicateQuote:true}))});
+  await page.getByRole('button',{name:'Read Garden of Notes'}).click();
+  const frame=page.frameLocator('#readerHost iframe'),quote=frame.locator('#quote');
+  await expect(quote).toBeVisible();
+  const select=async locator=>{
+    await expect(page.locator('#dialog')).not.toBeVisible();
+    await locator.evaluate(el=>{const sel=el.ownerDocument.getSelection(),r=el.ownerDocument.createRange();r.selectNodeContents(el);sel.removeAllRanges();sel.addRange(r);el.ownerDocument.dispatchEvent(new Event('selectionchange'));});
+    await page.getByRole('button',{name:'Annotate selection'}).click();
+    await page.getByRole('button',{name:'Save annotation'}).click();
+  };
+  await select(quote);await select(frame.locator('h1'));
+  await expect(page.locator('.annotation')).toHaveCount(2);
+  await expect(page.locator('[ref="marginalia-mark"]')).toHaveCount(2);
+  await page.getByRole('button',{name:'Library'}).click();
+  const stored=await page.evaluate(async()=>{
+    const db=await new Promise((ok,fail)=>{const r=indexedDB.open('marginalia-v1');r.onsuccess=()=>ok(r.result);r.onerror=()=>fail(r.error);});
+    const tx=db.transaction('meta','readwrite'),os=tx.objectStore('meta');
+    const st=await new Promise(ok=>{const req=os.get('state');req.onsuccess=()=>ok(req.result);});
+    const [passage,heading]=st.annotations;
+    const original=passage.anchor.cfi;
+    passage.anchor.cfi=heading.anchor.cfi;
+    heading.textSnippet='Words never present in this book';
+    st.annotations.push({...passage,id:'ambiguous-legacy',anchor:{version:1,format:'epub',cfi:heading.anchor.cfi}});
+    os.put(st,'state');await new Promise((ok,fail)=>{tx.oncomplete=ok;tx.onerror=fail;});db.close();
+    return {original,shifted:passage.anchor.cfi,href:passage.anchor.href,prefix:passage.anchor.prefix};
+  });
+  expect(stored.href).toBe('first.xhtml');expect(stored.prefix).toContain('First chapter');expect(stored.original).not.toBe(stored.shifted);
+  await page.reload();await page.getByRole('button',{name:'Resume reading'}).click();
+  await expect(page.locator('[ref="marginalia-mark"]')).toHaveCount(1);
+  await expect(page.locator('#notice')).toContainText('2 annotation(s) could not be located exactly');
+  await expect(page.locator('.annotation')).toHaveCount(3);
+  await expect(page.locator('#epub-progress')).toBeVisible();
+  await expect(page.locator('#chapters')).toHaveValue('first.xhtml');
+  await frame.locator('body').press('ArrowRight');
+  await expect(frame.getByText('Another quiet morning.')).toBeVisible();
+  await expect(page.locator('#chapters')).toHaveValue('second.xhtml');
+  await page.locator('.annotation').filter({hasText:'A small garden'}).first().getByRole('button',{name:'Go to location'}).click();
+  await expect(quote).toBeVisible();
+  await expect(page.locator('[ref="marginalia-mark"]')).toHaveCount(1);
+  await page.locator('#epub-progress').evaluate(el=>{el.value='100';el.dispatchEvent(new Event('change'));});
+  await expect(frame.getByText('Another quiet morning.')).toBeVisible();
+});
