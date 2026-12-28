@@ -1,3 +1,4 @@
+import {quoteContext,matchesQuote,findQuoteRange} from './epub-anchors.js';
 const epubModule=()=>import('epubjs').then(m=>m.default);
 let pdfPromise;
 async function pdfModule(){
@@ -45,10 +46,11 @@ export async function inspectBook(blob,kind){
   const doc=await pdfBook(blob);try{return {};}finally{await doc.destroy();}
 }
 const themeColors={light:['#fffdf9','#2b2625'],warm:['#f5ebd9','#3c3028'],dark:['#232126','#e8e1df']};
-export async function createEpubReader({blob,host,initial,onPosition,onSelection,onError,onAnnotation,theme,fontSize}){
+export async function createEpubReader({blob,host,initial,onPosition,onSelection,onError,onAnnotation,theme,fontSize,onSelectionCleared}){
   const book=await epubBook(blob);
   const rendition=book.renderTo(host,{width:'100%',height:'100%',flow:'paginated',spread:'none',allowScriptedContent:false,allowPopups:false});
-  let alive=true, last, chapters=[], active=new Map();
+  let alive=true, last, lastHref, chapters=[], active=new Map(), annotationEpoch=0, locationsReady=false;
+  const resolved=new Map();
   function setTheme(name){
     const [bg,fg]=themeColors[name];
     rendition.themes.override('background',bg,true);
@@ -60,29 +62,74 @@ export async function createEpubReader({blob,host,initial,onPosition,onSelection
   setTheme(theme);setFont(fontSize);
   rendition.on('relocated',loc=>{
     if(!alive||!loc?.start?.cfi)return;
-    last={version:1,format:'epub',cfi:loc.start.cfi};
-    const percent=book.locations.length()>0?book.locations.percentageFromCfi(loc.start.cfi)*100:undefined;
-    onPosition(last,Number.isFinite(percent)?Math.round(percent):undefined,Boolean(loc.atStart),Boolean(loc.atEnd));
+    lastHref=loc.start.href;last={version:1,format:'epub',cfi:loc.start.cfi};
+    const percent=locationsReady&&book.locations.length()>0?book.locations.percentageFromCfi(loc.start.cfi)*100:undefined;
+    onPosition(last,Number.isFinite(percent)?Math.round(percent):undefined,Boolean(loc.atStart),Boolean(loc.atEnd),undefined,lastHref);
   });
-  rendition.on('selected',(range,contents)=>{
-    const text=contents.window.getSelection()?.toString().trim();
-    if(text)onSelection({version:1,format:'epub',cfi:range},text);
+  rendition.hooks.content.register(contents=>{
+    // Capture before asynchronous pagination can clear the iframe's native range.
+    const capture=()=>{
+      if(!alive)return;
+      const sel=contents.window.getSelection();
+      if(!sel||sel.isCollapsed||!sel.rangeCount)return;
+      const domRange=sel.getRangeAt(0),text=domRange.toString().trim();
+      if(!text)return;
+      const cfi=contents.cfiFromRange(domRange),href=book.spine.get(cfi)?.href;
+      onSelection({version:1,format:'epub',cfi,...(href?{href}:{}),...quoteContext(domRange)},text);
+    };
+    contents.document.addEventListener('selectionchange',capture);
+    contents.document.addEventListener('pointerup',capture);
+  });
+  function clearSelection(){for(const contents of rendition.getContents())contents.window.getSelection()?.removeAllRanges();}
+  rendition.on('keydown',(event,contents)=>{
+    if(event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||/^(INPUT|SELECT|TEXTAREA|BUTTON|A)$/.test(event.target?.tagName||'')||contents.window.getSelection()?.toString())return;
+    if(event.key==='ArrowLeft'||event.key==='ArrowRight'){
+      event.preventDefault();onSelectionCleared?.();
+      (event.key==='ArrowLeft'?rendition.prev():rendition.next()).catch(onError);
+    }
   });
   rendition.on('displayError',e=>onError(e));
   function flatten(items,depth=0){for(const item of items){chapters.push({label:'  '.repeat(depth)+item.label.trim(),target:item.href});if(item.subitems)flatten(item.subitems,depth+1);}}
   flatten(book.navigation?.toc||[]);
   try{await rendition.display(initial?.cfi);}catch(e){alive=false;book.destroy();throw Error('Could not render EPUB at its saved location: '+(e.message||e));}
-  book.locations.generate(1400).then(()=>{if(alive&&last){let value=book.locations.percentageFromCfi(last.cfi)*100;if(Number.isFinite(value))onPosition(last,Math.round(value));}}).catch(()=>{});
+  const locations=book.locations.generate(1400).then(()=>{locationsReady=true;if(alive&&last){let value=book.locations.percentageFromCfi(last.cfi)*100;if(Number.isFinite(value))onPosition(last,Math.round(value),undefined,undefined,undefined,lastHref);}}).catch(()=>{});
+  async function resolveAnchor(anchor,quote){
+    if(!quote)return anchor.cfi;
+    const key=JSON.stringify([anchor,quote]);
+    if(!resolved.has(key))resolved.set(key,(async()=>{
+      await locations;if(!alive)return null;
+      let section;try{section=book.spine.get(anchor.href||anchor.cfi);}catch{return null;}
+      if(!section)return null;
+      try{
+        if(book.spine.get(anchor.cfi)===section&&matchesQuote(await book.getRange(anchor.cfi),quote,anchor))return anchor.cfi;
+      }catch{}
+      try{const content=await section.load(book.load.bind(book)),range=findQuoteRange(content.ownerDocument,quote,anchor);return range?section.cfiFromRange(range):null;}catch{return null;}
+    })());
+    return resolved.get(key);
+  }
+  async function jump(anchor,quote){
+    if(!quote)return rendition.display(anchor.cfi||anchor.target);
+    const cfi=await resolveAnchor(anchor,quote);if(!alive)return;
+    if(cfi)return rendition.display(cfi);
+    const section=book.spine.get(anchor.href||anchor.cfi);
+    if(section)await rendition.display(section.href);
+    onError(Error('Exact passage not found. The annotation is preserved in your notes.'));
+  }
   return {
-    chapters, prev:()=>rendition.prev(),next:()=>rendition.next(),jump:anchor=>rendition.display(anchor.cfi||anchor.target),
+    chapters, prev:()=>rendition.prev(),next:()=>rendition.next(),jump,clearSelection,
+    jumpPercent:value=>locationsReady&&rendition.display(book.locations.cfiFromPercentage(Math.max(0,Math.min(100,value))/100)),
     theme:setTheme,font:setFont,
-    annotations(items,categories){
-      const desired=new Map();
+    async annotations(items,categories){
+      const token=++annotationEpoch,desired=new Map();let missing=0;
       for(const a of items){
         if(!a.textSnippet||!['highlight','comment','tab'].includes(a.kind))continue;
         const fill=a.kind==='tab'?categories.find(c=>c.id===a.categoryId)?.color||'#b96a82':a.kind==='comment'?'#ad8bc6':'#dfb758';
-        if(!desired.has(a.anchor.cfi)||a.kind==='highlight')desired.set(a.anchor.cfi,fill);
+        const cfi=await resolveAnchor(a.anchor,a.textSnippet);if(!alive||token!==annotationEpoch)return;
+        if(!cfi){missing++;continue;}
+        if(!desired.has(cfi)||a.kind==='highlight')desired.set(cfi,fill);
       }
+      if(!alive||token!==annotationEpoch)return;
+      if(missing)onError(Error(missing+' annotation(s) could not be located exactly. Your notes are preserved.'));
       for(const [anchor,fill] of active)if(desired.get(anchor)!==fill){rendition.annotations.remove(anchor,'highlight');active.delete(anchor);}
       for(const [anchor,fill] of desired)if(!active.has(anchor)){
         try{rendition.annotations.highlight(anchor,{},()=>onAnnotation(), 'marginalia-mark',{fill,'fill-opacity':'0.35','mix-blend-mode':'multiply'});active.set(anchor,fill);}catch(e){onError(Error('An annotation could not be displayed; its saved anchor is still available.'));}

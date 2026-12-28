@@ -82,7 +82,7 @@ const isId=v=>isStr(v)&&/^[a-zA-Z0-9_-]{1,128}$/.test(v);
 const color=v=>typeof v==='string'&&/^#[0-9a-f]{6}$/i.test(v);
 const cfi=v=>isStr(v)&&v.startsWith('epubcfi(')&&v.endsWith(')');
 export function validLocation(v,kind) {
-  return v&&v.version===1&&v.format===kind&&(kind==='epub'?cfi(v.cfi):Number.isSafeInteger(v.page)&&v.page>=1);
+  return v&&v.version===1&&v.format===kind&&(kind==='epub'?cfi(v.cfi)&&['href','prefix','suffix'].every(k=>v[k]===undefined||(typeof v[k]==='string'&&v[k].length<=(k==='href'?2048:48))):Number.isSafeInteger(v.page)&&v.page>=1);
 }
 // Version 1 positions remain unchanged. Version 2 PDF annotation anchors add page-relative bounds.
 function validPdfTextAnchor(a){

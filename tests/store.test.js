@@ -8,7 +8,7 @@ test('Local persistence, independent annotations, categories, complete ZIP resto
   const db=await openStore(uid()), blob=new Blob([await makeEpub()]), timestamp=now();
   const id=uid(), source={id,kind:'epub',title:'Garden',filename:'garden.epub',fileFingerprint:await fingerprint(blob),createdAt:timestamp,updatedAt:timestamp};
   const anchor={version:1,format:'epub',cfi:'epubcfi(/6/2!/4/2/1:0)'};
-  await db.change((s,f)=>{addSource(s,f,source,blob);saveProgress(s,id,anchor,42);s.annotations.push(...['highlight','comment','tab'].map(kind=>({id:uid(),sourceId:id,kind,anchor,body:'My thought',...(kind==='tab'?{categoryId:'fiction-favourite'}:{}),createdAt:timestamp,updatedAt:timestamp})));});
+  await db.change((s,f)=>{addSource(s,f,source,blob);saveProgress(s,id,anchor,42);s.annotations.push(...['highlight','comment','tab'].map(kind=>({id:uid(),sourceId:id,kind,anchor:kind==='highlight'?{...anchor,href:'first.xhtml',prefix:'First chapter',suffix:'Next paragraph'}:anchor,body:'My thought',...(kind==='tab'?{categoryId:'fiction-favourite'}:{}),createdAt:timestamp,updatedAt:timestamp})));});
   await db.change(s=>{s.tabCategories[0].color='#123456';});
   const before=await db.read();assert.equal(before.annotations.length,3);assert.equal(before.tabCategories[0].id,'fiction-favourite');
   const backup=await readBackup(await exportBackup(db));const fresh=await openStore(uid());

@@ -24,3 +24,5 @@ dialog{max-width:min(620px,calc(100vw - 24px));width:100%;max-height:85dvh;overf
 .pdf-text-content[data-main-rotation="90"]{transform:rotate(90deg) translateY(-100%)}
 .pdf-text-content[data-main-rotation="180"]{transform:rotate(180deg) translate(-100%,-100%)}
 .pdf-text-content[data-main-rotation="270"]{transform:rotate(270deg) translateX(-100%)}
+#epub-progress{width:clamp(72px,14vw,150px);accent-color:#a34a6c;display:block;margin:4px auto 0}#epub-progress:disabled{opacity:.35}
+.reader-footer{position:relative;flex:none}.reading-main:has(.reader-stage.epub) .selection-bar{position:absolute;bottom:100%;left:0;right:0;z-index:3}
