@@ -15,6 +15,12 @@ npm run dev
 
 Open the URL Vite prints. For a production build, use `npm run build` then `npm run preview`. Deploy the contents of `dist/` to a static HTTPS host (or use localhost); no server-side processing is needed. The build includes PDF.js worker, CMaps and standard fonts locally. The app expects modern browsers with IndexedDB, Web Crypto and dialog support.
 
+## Browser deployment (GitHub Pages)
+
+The repository includes a static Pages workflow. In repository **Settings → Pages**, choose **GitHub Actions** as the publishing source. Then open **Actions → Deploy Marginalia to Pages → Run workflow** on `main` for the first deployment; later pushes to `main` deploy automatically. Open the URL reported by the successful deployment.
+
+Only the built application is hosted; imported books and annotations are never included in the repository or deployment. The standard Pages URL is publicly accessible, and other apps hosted on the same `github.io` origin share the browser's origin-level storage security boundary. Use trusted apps on that origin or an isolated hosting origin if stronger separation is required. Export a backup before moving between origins.
+
 ## Reading
 
 - Import DRM-free EPUB or PDF files (maximum 100 MB each). EPUB metadata and supported embedded covers are used when available; other books get a title-based cover.
