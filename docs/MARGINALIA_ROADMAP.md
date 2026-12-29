@@ -8,7 +8,7 @@ Priority: working personal application first; no public/social feature developme
 - **M3 Second Brain**: documents, block pages, handwriting references, embedding, thoughts, topics, connections/backlinks and optional typed relations, folders/collections/tags, Spaces, search, auto organization by transparent rules, automatic versions.
 - **M4 Knowledge Garden**: list/garden views, rediscovery, opt-in spaced repetition and active recall, idea statuses and reflection; no guilt/streak pressure.
 - **M5 Advanced Personal Workspace**: Apple Pencil/sketchbook verification, Japanese/other-language reading aids, personal cloud-file pointers where provider access permits.
-- **M6 Manual ChatGPT Bridge**: optional JSON prompt export/import; versioned schema; preview add/merge/replace; explicit selection; always functional without ChatGPT.
+- **M6 Manual ChatGPT Bridge**: implemented Bridge v1 — optional prompt export/JSON import, per-record selection and preview, add/merge/replace for thought/document/card, additive topic/connection/group assignment. See [contract](MARGINALIA_BRIDGE_V1.md). Always functional without ChatGPT.
 - **M7 Personal Integrations**: selected-note sync after security/offline/conflict design, optional Life RPG reading progress exports and Kotoba Quest vocabulary exports.
 
 Non-goals until separately requested: collaborative book clubs, public inline discussions, community accounts, public collections, social infrastructure, AI providers/LLMs, DRM circumvention, manga-specific reader.

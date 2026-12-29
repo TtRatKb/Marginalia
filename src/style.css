@@ -227,3 +227,15 @@ dialog{max-width:min(620px,calc(100vw - 24px));width:100%;max-height:85dvh;overf
 .book-drop-zone strong,.book-drop-zone small{display:block}.book-drop-zone small{color:var(--muted);font-size:.77rem;margin-top:3px}
 #bookImportResults{margin:-10px 0 24px;padding:14px 16px;border:1px solid var(--border);border-radius:10px;background:var(--paper);font-size:.85rem;overflow-wrap:anywhere}
 #bookImportResults ul{padding-left:20px;margin:8px 0 0}#bookImportResults li+li{margin-top:5px}
+
+/* Manual bridge: selectable context and explicit, inspectable import proposals. */
+.bridge-tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}
+.bridge-choices{max-height:300px;overflow:auto;display:grid;gap:6px;border:1px solid var(--border);border-radius:8px;padding:8px}
+dialog label.bridge-option{display:flex;align-items:flex-start;gap:10px;margin:0;padding:9px;border-radius:6px;background:#f7f0eb;overflow-wrap:anywhere}
+.bridge-option input{min-height:0;width:18px;height:18px;flex:none;margin:3px 0;accent-color:var(--rose)}
+.bridge-option span{min-width:0;display:grid;gap:4px}.bridge-option strong{color:#352d2c}.bridge-option small{font-size:.76rem}
+.bridge-review{display:grid;gap:12px}.bridge-record{border:1px solid var(--border);border-radius:12px;padding:13px;overflow-wrap:anywhere}
+.bridge-record h3{margin-bottom:5px}.bridge-record select{width:100%}.bridge-comparison details{border-top:1px solid var(--border);padding:9px 0}
+.bridge-comparison summary{cursor:pointer;font-size:.85rem;font-weight:600}.bridge-comparison pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:.88rem;max-height:300px;overflow:auto;padding:10px;background:#f7f0eb;border-radius:8px;color:#352d2c;margin:8px 0 0}
+.bridge-error{color:#963e47!important}.bridge-record small{display:block}
+@media(min-width:601px){.topbar:not(.reader-top){height:auto;min-height:76px;padding-top:12px;padding-bottom:12px}}

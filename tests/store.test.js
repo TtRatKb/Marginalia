@@ -479,3 +479,77 @@ test('Book ZIP import extracts original EPUB/PDF files, ignores Mac metadata, an
   const rebuiltZip=await JSZip.loadAsync(await rebuilt[0].file.arrayBuffer());assert.equal(await rebuiltZip.file('first.xhtml').async('string'),await source.file('first.xhtml').async('string'));
   const noBooks=new JSZip();noBooks.file('notes.txt','text');await assert.rejects(collect(new File([await noBooks.generateAsync({type:'uint8array'})],'notes.zip')),/No EPUB or PDF/);
 });
+
+test('Manual Bridge v1 exports only selected context, validates JSON, and imports selected records atomically',async()=>{
+  const {parseBridge,bridgePreview,applyBridge,makeBridgePrompt}=await import('../src/bridge.js');
+  const {saveThought}=await import('../src/thoughts.js');
+  const db=await openStore(uid()),t=now(),book=uid(),note=uid(),thought=uid();
+  const pdf=new Blob([makePdf()]);const fp=await fingerprint(pdf);
+  await db.change((s,f)=>{
+    addSource(s,f,{id:book,kind:'pdf',title:'Private book',filename:'private.pdf',fileFingerprint:fp,createdAt:t,updatedAt:t},pdf);
+    s.annotations.push({id:note,kind:'pageNote',sourceId:book,anchor:{version:1,format:'pdf',page:1},body:'PRIVATE NOTE',createdAt:t,updatedAt:t});
+    saveThought(s,{id:thought,title:'Selected idea',body:'Selected wording',sources:[{sourceId:book,annotationId:note}]},null,t);
+    saveThought(s,{id:uid(),title:'Private idea',body:'SECRET UNSELECTED',sources:[]},null,t);
+  });
+  const state=await db.read();
+  const prompt=makeBridgePrompt(state,['thought:'+thought],'My dictation');
+  assert.match(prompt,/Selected wording/);assert.match(prompt,/My dictation/);assert.ok(prompt.includes(note));assert.doesNotMatch(prompt,/PRIVATE NOTE|SECRET UNSELECTED|private\.pdf|fileFingerprint/);
+  const passage=makeBridgePrompt(state,['annotation:'+note]);assert.match(passage,/PRIVATE NOTE/);assert.match(passage,/Private book/);
+  const envelope=records=>JSON.stringify({format:'marginalia-bridge',schemaVersion:1,records});
+  assert.throws(()=>parseBridge('not json'),/Invalid JSON/);
+  assert.throws(()=>parseBridge(JSON.stringify({format:'marginalia-bridge',schemaVersion:2,records:[]})),/v1/);
+  assert.throws(()=>parseBridge(envelope([{kind:'document',title:'Invalid',blocks:[null]}])),/Record 1/);
+  assert.throws(()=>parseBridge(envelope([{kind:'thought',title:'Bad',body:'Bad',id:'forged'}])),/Record 1/);
+  assert.throws(()=>parseBridge(envelope([{kind:'thought',title:'Bad',body:'Bad',sources:[{sourceId:book,annotationId:note},{sourceId:book,annotationId:note}]}])),/Record 1/);
+  const records=parseBridge(envelope([{kind:'thought',title:'Added',body:'<script>literal text</script>',sources:[{sourceId:book,annotationId:note}]},{kind:'document',title:'Skipped',blocks:[{type:'paragraph',text:'not saved'}]}]));
+  const choices=[{mode:'add',guard:bridgePreview(state,records[0],'add').guard},{mode:'skip',guard:null}];
+  await db.change(s=>assert.equal(applyBridge(s,records,choices,t),1));
+  const saved=await db.read();assert.equal(saved.thoughts.length,3);assert.equal(saved.thoughts.at(-1).body,'<script>literal text</script>');assert.equal(saved.documents,undefined);
+  assert.deepEqual(saved.annotations,state.annotations);assert.deepEqual(saved.sources,state.sources);
+  await assert.rejects(db.change(s=>applyBridge(s,records,choices,t)),/identical thought/);
+  const invalid=parseBridge(envelope([{kind:'thought',title:'Would add',body:'Rollback'},{kind:'assignment',entity:{kind:'book',id:book},groupId:'missing'}]));
+  await assert.rejects(db.change(s=>applyBridge(s,invalid,invalid.map(()=>({mode:'add',guard:null})),t)),/missing/);
+  assert.deepEqual(await db.read(),saved);
+  const fresh=await openStore(uid()),backup=await readBackup(await exportBackup(db));await fresh.change((s,f)=>mergeBackup(s,f,backup));assert.deepEqual(await fresh.read(),saved);
+  db.close();fresh.close();
+});
+
+test('Bridge merge and replace preserve stable identities, original versions, links and learning history; stale proposals and duplicate updates fail',async()=>{
+  const {parseBridge,bridgePreview,applyBridge}=await import('../src/bridge.js');
+  const {saveThought}=await import('../src/thoughts.js');
+  const {saveDocument,makeBlock}=await import('../src/documents.js');
+  const {saveRecallCard,reviewRecallCard}=await import('../src/recall.js');
+  const {saveTopic}=await import('../src/connections.js');
+  const {saveGroup}=await import('../src/organization.js');
+  const db=await openStore(uid()),t='2026-12-29T10:00:00.000Z',later='2026-12-29T11:00:00.000Z',thought=uid(),doc=uid(),card=uid(),topic=uid(),group=uid();
+  const entity={kind:'thought',id:thought},embedded=makeBlock('thought',thought),paragraph={...makeBlock(),text:'Original paragraph'};
+  await db.change(s=>{
+    saveThought(s,{id:thought,title:'Original thought',body:'Original body',sources:[]},null,t);
+    saveDocument(s,{id:doc,title:'Original document',blocks:[paragraph,embedded]},null,t);
+    saveRecallCard(s,{id:card,entity,question:'Old question',answer:'Old answer'},null,t);
+    reviewRecallCard(s,card,1,'good',t);
+    saveTopic(s,{id:topic,title:'Knowledge',description:''},null,t);
+    saveGroup(s,{id:group,kind:'tag',title:'Learning'},null,t);
+  });
+  const before=await db.read(),target=id=>({id,updatedAt:t});
+  const records=parseBridge(JSON.stringify({format:'marginalia-bridge',schemaVersion:1,records:[
+    {kind:'thought',target:target(thought),title:'Proposed title',body:'Append me'},
+    {kind:'document',target:target(doc),title:'Revised document',blocks:[{type:'heading',text:'New heading'},{type:'check',text:'Try it',checked:false}]},
+    {kind:'recall',target:{...target(card),revision:2},entity,question:'Revised question',answer:'Revised answer'},
+    {kind:'connection',from:entity,to:{kind:'topic',id:topic},type:'belongs-to',note:'Related'},
+    {kind:'assignment',entity,groupId:group}
+  ]}));
+  const modes=['merge','replace','replace','add','add'],choices=records.map((r,i)=>({mode:modes[i],guard:bridgePreview(before,r,modes[i]).guard}));
+  assert.match(bridgePreview(before,records[0],'merge').after,/Original body\n\nAppend me/);
+  assert.match(bridgePreview(before,records[1],'replace').after,/Linked thought: Original thought/);
+  await assert.rejects(db.change(s=>applyBridge(s,[records[0],records[0]],[choices[0],choices[0]],later)),/one update/);
+  assert.deepEqual(await db.read(),before);
+  await db.change(s=>assert.equal(applyBridge(s,records,choices,later),5));
+  const after=await db.read(),a=after.thoughts[0],d=after.documents[0],c=after.recallCards[0];
+  assert.equal(a.id,thought);assert.equal(a.title,'Original thought');assert.equal(a.body,'Original body\n\nAppend me');assert.equal(a.revisions[0].body,'Original body');
+  assert.equal(d.id,doc);assert.equal(d.title,'Revised document');assert.deepEqual(d.blocks.at(-1),embedded);assert.deepEqual(d.revisions[0].blocks,[paragraph,embedded]);
+  assert.equal(c.id,card);assert.equal(c.question,'Revised question');assert.equal(c.dueAt,before.recallCards[0].dueAt);assert.deepEqual(c.reviews,before.recallCards[0].reviews);
+  assert.equal(after.connections.length,1);assert.equal(after.memberships[0].groupId,group);
+  await assert.rejects(db.change(s=>applyBridge(s,records,choices,later)),/changed since export/);
+  assert.deepEqual(await db.read(),after);db.close();
+});
