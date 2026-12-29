@@ -203,3 +203,19 @@ dialog{max-width:min(620px,calc(100vw - 24px));width:100%;max-height:85dvh;overf
 #ideaForm,.idea-reflections{display:grid;gap:10px;margin:16px 0}
 .idea-reflection{border:1px solid var(--border);background:var(--paper);border-radius:8px;padding:12px;display:grid;gap:8px}
 .idea-reflection small{color:var(--muted)}
+
+/* Voluntary recall sessions; question and answer stay readable on small screens. */
+.recall-header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.recall-summary{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:15px 0}
+#recallCards{display:grid;gap:8px}.recall-list-card{display:grid;gap:8px;padding:12px;border:1px solid var(--border);border-radius:8px;background:var(--paper);overflow-wrap:anywhere}
+.recall-list-card small,.recall-header small{color:var(--muted)}
+#recallForm{display:grid;gap:12px;margin:12px 0}
+.recall-review{display:grid;gap:16px;border:1px solid var(--border);border-radius:12px;padding:20px;background:var(--paper);overflow-wrap:anywhere}
+.recall-review .garden-type{justify-self:start}
+.recall-review h3,.recall-answer{white-space:pre-wrap;line-height:1.55}
+.recall-answer{padding:14px;background:#e9eee2;border-radius:8px;margin-bottom:12px}
+.recall-ratings{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin-top:8px}
+.recall-ratings button{display:grid;gap:5px;text-align:center;padding:10px 5px}
+.recall-ratings small{font-size:.73rem;color:var(--muted)}
+.recall-history{margin-top:12px;color:var(--muted)}.recall-history li{margin:5px 0;font-size:.84rem}
+@media(max-width:500px){.recall-ratings{grid-template-columns:repeat(2,minmax(0,1fr))}.recall-review{padding:14px}}

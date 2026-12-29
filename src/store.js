@@ -1,3 +1,4 @@
+import {validRecallCards,recallConflict} from './recall.js';
 import {validIdeaLifecycles,lifecycleConflict} from './idea-lifecycle.js';
 import {validPdfInkAnchor} from './pdf-geometry.js';
 import {validAttachments,detectAttachment,attachmentKey,attachmentMime,addAttachment,attachmentConflict} from './attachments.js';
@@ -160,8 +161,8 @@ function validAnnotation(a,kind,schema){
 }
 function unique(items,key){return items.every(x=>x&&isId(x[key]))&&new Set(items.map(x=>x[key])).size===items.length;}
 export function validateManifest(m) {
-  const fail=()=>{throw Error('Invalid or unsupported backup (expected schema version 1–15).');};
-  if(!m||![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15].includes(m.schemaVersion)||!isDate(m.exportedAt)||!['sources','progress','tabCategories','annotations'].every(k=>Array.isArray(m[k])))fail();
+  const fail=()=>{throw Error('Invalid or unsupported backup (expected schema version 1–16).');};
+  if(!m||![1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16].includes(m.schemaVersion)||!isDate(m.exportedAt)||!['sources','progress','tabCategories','annotations'].every(k=>Array.isArray(m[k])))fail();
   if(!unique(m.sources,'id')||!unique(m.progress,'sourceId')||!unique(m.tabCategories,'id')||!unique(m.annotations,'id'))fail();
   const sources=new Map(m.sources.map(s=>[s.id,s])), cats=new Set(m.tabCategories.map(c=>c.id));
   const studio=m.schemaVersion===3||(m.schemaVersion>=4&&(m.tabDesigns!==undefined||m.tabSets!==undefined));
@@ -217,14 +218,17 @@ export function validateManifest(m) {
   const ruleData=m.schemaVersion===12||(m.schemaVersion>=13&&(m.rules!==undefined||m.ruleActions!==undefined));
   if(ruleData&&!validRules(m))fail();
   if(!ruleData&&(m.rules!==undefined||m.ruleActions!==undefined))fail();
-  const lifecycleData=m.schemaVersion===15;
+  const lifecycleData=m.schemaVersion===15||(m.schemaVersion>=16&&m.ideaLifecycles!==undefined);
   if(lifecycleData&&!validIdeaLifecycles(m))fail();
   if(!lifecycleData&&m.ideaLifecycles!==undefined)fail();
-  return Object.fromEntries(['sources','progress','tabCategories','annotations',...(studio?['tabDesigns','tabSets']:[]),...(sessionData?['readingSessions']:[]),...(theoryData?['theories']:[]),...(documentData?['documents']:[]),...(thoughtData?['thoughts']:[]),...(networkData?['topics','connections']:[]),...(organizationData?['groups','memberships']:[]),...(ruleData?['rules','ruleActions']:[]),...(attachmentData?['attachments']:[]),...(lifecycleData?['ideaLifecycles']:[])].map(k=>[k,m[k]]));
+  const recallData=m.schemaVersion===16;
+  if(recallData&&!validRecallCards(m))fail();
+  if(!recallData&&m.recallCards!==undefined)fail();
+  return Object.fromEntries(['sources','progress','tabCategories','annotations',...(studio?['tabDesigns','tabSets']:[]),...(sessionData?['readingSessions']:[]),...(theoryData?['theories']:[]),...(documentData?['documents']:[]),...(thoughtData?['thoughts']:[]),...(networkData?['topics','connections']:[]),...(organizationData?['groups','memberships']:[]),...(ruleData?['rules','ruleActions']:[]),...(attachmentData?['attachments']:[]),...(lifecycleData?['ideaLifecycles']:[]),...(recallData?['recallCards']:[])].map(k=>[k,m[k]]));
 }
 export async function exportBackup(store) {
   const {state,files}=await store.snapshot();
-  const manifest={schemaVersion:state.ideaLifecycles?15:state.annotations.some(a=>a.anchor?.version===3&&a.anchor.format==="pdf")?14:state.attachments?13:state.rules||state.ruleActions?12:state.groups||state.memberships?11:state.topics||state.connections?10:state.thoughts?9:state.documents?8:state.theories?7:state.annotations.some(a=>a.favourite!==undefined)?6:state.readingSessions?5:state.annotations.some(a=>a.kind==='reaction')?4:state.tabDesigns||state.tabSets?3:2,exportedAt:now(),...state};
+  const manifest={schemaVersion:state.recallCards?16:state.ideaLifecycles?15:state.annotations.some(a=>a.anchor?.version===3&&a.anchor.format==="pdf")?14:state.attachments?13:state.rules||state.ruleActions?12:state.groups||state.memberships?11:state.topics||state.connections?10:state.thoughts?9:state.documents?8:state.theories?7:state.annotations.some(a=>a.favourite!==undefined)?6:state.readingSessions?5:state.annotations.some(a=>a.kind==='reaction')?4:state.tabDesigns||state.tabSets?3:2,exportedAt:now(),...state};
   validateManifest(manifest);
   const zip=new JSZip();zip.file('manifest.json',JSON.stringify(manifest,null,2));
   for(const s of state.sources){const blob=files.get(s.id);if(!blob)throw Error('Missing local book: '+s.title);zip.file('books/'+s.id,await blob.arrayBuffer());}
@@ -256,6 +260,7 @@ export async function readBackup(blob) {
 export function mergeBackup(state,files,backup) {
   const {data,files:incoming}=backup;
   if(data.sources.some(s=>state.sources.some(old=>old.id===s.id||old.fileFingerprint===s.fileFingerprint)))throw Error('Backup contains a book already in this library. Nothing was restored.');
+  if(recallConflict(state,data))throw Error('Recall card conflict. Nothing was restored.');
   if(lifecycleConflict(state,data))throw Error('Idea lifecycle conflict. Nothing was restored.');
   if(attachmentConflict(state,data))throw Error('Attachment conflict. Nothing was restored.');
   if(ruleConflict(state,data))throw Error('Organization rule conflict. Nothing was restored.');
@@ -295,6 +300,7 @@ export function mergeBackup(state,files,backup) {
   if(data.documents){state.documents??=[];state.documents.push(...data.documents);}
   if(data.topics){state.topics??=[];state.connections??=[];state.topics.push(...data.topics);state.connections.push(...data.connections);}
   if(data.groups){state.groups??=[];state.memberships??=[];state.groups.push(...data.groups);state.memberships.push(...data.memberships);}
+  if(data.recallCards){state.recallCards??=[];state.recallCards.push(...data.recallCards);}
   if(data.ideaLifecycles){state.ideaLifecycles??=[];state.ideaLifecycles.push(...data.ideaLifecycles);}
   if(data.rules){state.rules??=[];state.ruleActions??=[];state.rules.push(...data.rules);state.ruleActions.push(...data.ruleActions);}
 }
