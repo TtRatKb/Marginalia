@@ -1,3 +1,4 @@
+import {assertIdeaDeletable} from './idea-lifecycle.js';
 import {clearOrganizationEntity} from './organization.js';
 export const relationTypes=[['related','Related to'],['supports','Supports'],['contradicts','Contradicts'],['inspired-by','Inspired by'],['belongs-to','Belongs to topic']];
 const id=v=>typeof v==='string'&&/^[a-zA-Z0-9_-]{1,128}$/.test(v);
@@ -45,7 +46,7 @@ export function assertUnlinked(state,e){
 export function deleteTopic(state,id,expected){
   const t=state.topics?.find(t=>t.id===id);
   if(!t||t.updatedAt!==expected)throw Error('This topic changed. Reopen it before deleting.');
-  assertUnlinked(state,{kind:'topic',id});clearOrganizationEntity(state,{kind:'topic',id});state.topics=state.topics.filter(t=>t.id!==id);
+  assertUnlinked(state,{kind:'topic',id});assertIdeaDeletable(state,{kind:'topic',id});clearOrganizationEntity(state,{kind:'topic',id});state.topics=state.topics.filter(t=>t.id!==id);
 }
 export function connectionsFor(state,e){
   const all=state.connections||[];
