@@ -6,7 +6,7 @@ import {blockTypes,makeBlock,documentDraft,findDocuments,saveDocument,deleteDocu
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const stamp=v=>new Date(v).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'});
 const label=t=>blockTypes.find(([k])=>k===t)?.[1];
-export function mountDocuments(root,{getState,change,now,error,message,onExit,openThoughts,openConnections,initialDocId,getView,setView,openOrganization,openSearch,openAttachments}){
+export function mountDocuments(root,{getState,change,now,error,message,onExit,openThoughts,openConnections,initialDocId,getView,setView,openOrganization,openSearch,openAttachments,openGarden}){
   let draft=null,saved=null,baseline='',query='',writing=false,history=false;
   const list=root.querySelector('#documentList'),editor=root.querySelector('#documentEditor'),search=root.querySelector('#documentSearch');
   const dirty=()=>!!draft&&JSON.stringify(draft)!==baseline;
@@ -72,6 +72,7 @@ export function mountDocuments(root,{getState,change,now,error,message,onExit,op
     if(a==='exit'){if(allowLeave()){window.removeEventListener('beforeunload',beforeUnload);onExit();}return;}
     if(a==='attachments'||a==='open-attachment'){showAttachments(id);return;}
     if(a==='thoughts'){showThoughts();return;}
+    if(a==='garden'){openGarden(draw,()=>{if(!allowLeave())return false;window.removeEventListener('beforeunload',beforeUnload);return true;});return;}
     if(a==='global-search'){openSearch(draw,()=>{if(!allowLeave())return false;window.removeEventListener('beforeunload',beforeUnload);return true;},()=>dirty()?draft.blocks.filter(b=>b.type==='attachment').map(b=>b.attachmentId):[]);return;}
     if(a==='organize'){showOrganization();return;}
     if(a==='document-organize'&&saved){showOrganization({kind:'document',id:saved.id});return;}

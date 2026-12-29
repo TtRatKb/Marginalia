@@ -66,3 +66,7 @@ Unit tests exercise IndexedDB transactions and backup validation/restore. Browse
 - [MVP specification](docs/MARGINALIA_MVP_IMPLEMENTATION_SPEC.md)
 - [Product blueprint](docs/MARGINALIA_PRODUCT_BLUEPRINT.md)
 - [Future roadmap](docs/MARGINALIA_ROADMAP.md) — not implemented in v0.1.
+
+## Knowledge Garden (M4a)
+
+Open **Garden** from the library or Second Brain to revisit existing documents, thoughts and topics in a card garden or compact list. Filter the shared records by group, type and text, sort by recent/oldest/title, or voluntarily rediscover a matching idea. No duplicate content, learning schedule or pressure is created; the view is derived from your saved records.

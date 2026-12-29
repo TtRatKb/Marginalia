@@ -1,3 +1,4 @@
+import {showGarden} from './garden-workspace.js';
 import {showAttachments} from './attachment-workspace.js';
 import {attachmentKey} from './attachments.js';
 import {showSearch} from './search-workspace.js';
@@ -48,7 +49,7 @@ function getGroup(){if(activeGroup&&!state.groups?.some(g=>g.id===activeGroup))a
 function setGroup(id){activeGroup=state.groups?.some(g=>g.id===id)?id:'';}
 function library(){
   source=null;selection=null;position=null;
-  shell(`<header class="topbar"><a class="brand" href="#library">${brand()}</a><div class="top-actions"><button data-action="documents" class="quiet">Second Brain</button><button data-action="thoughts" class="quiet">Thoughts</button><button data-action="attachments" class="quiet">Attachments</button><button data-action="organize" class="quiet">Organize</button><button data-action="global-search" class="quiet">Search all</button><button data-action="categories" class="quiet">Tab Studio</button><button data-action="backup" class="quiet">Backup</button><button data-action="import" class="primary">＋ Import book</button></div></header>
+  shell(`<header class="topbar"><a class="brand" href="#library">${brand()}</a><div class="top-actions"><button data-action="documents" class="quiet">Second Brain</button><button data-action="garden" class="quiet">Garden</button><button data-action="thoughts" class="quiet">Thoughts</button><button data-action="attachments" class="quiet">Attachments</button><button data-action="organize" class="quiet">Organize</button><button data-action="global-search" class="quiet">Search all</button><button data-action="categories" class="quiet">Tab Studio</button><button data-action="backup" class="quiet">Backup</button><button data-action="import" class="primary">＋ Import book</button></div></header>
   <main class="library"><section class="library-intro"><div><p class="eyebrow">YOUR PERSONAL LIBRARY</p><h1>A place for your thoughts.</h1><p>Read, mark the moments that matter, and return to them anytime.</p></div><div class="library-count"><strong>${state.sources.length}</strong><span> ${state.sources.length===1?'book':'books'} in your library</span></div></section>
   <section id="continue"></section>
   <section class="collection"><div class="collection-head"><h2>All books</h2><div class="filters"><label class="sr-only" for="libraryGroup">Space or group</label><select id="libraryGroup" aria-label="Space or group"></select><label class="sr-only" for="search">Search titles</label><input id="search" type="search" placeholder="Search titles…" value="${esc(search)}"><select id="format" aria-label="Filter format"><option value="all">All formats</option><option value="epub">EPUB</option><option value="pdf">PDF</option></select></div></div><div id="books" class="books"></div></section>
@@ -359,6 +360,14 @@ function annotate(existing,forcePage=false){
 function rulesDialog(onChanged){
   showRules({getState:()=>state,change,now,error,message,dialog,onChanged:()=>{if(onChanged)onChanged();else if($('#libraryGroup'))renderBooks();}});
 }
+function gardenDialog(onChanged,onNavigate){
+  const refresh=()=>{if(onChanged)onChanged();else if($('#libraryGroup'))renderBooks();};
+  showGarden({getState:()=>state,dialog,getView:getGroup,setView:setGroup,onChanged:refresh,openEntity:async e=>{
+    if(e.kind==='thought')thoughtDialog({thoughtId:e.id},refresh,onNavigate);
+    if(e.kind==='topic')networkDialog(e,refresh,onNavigate);
+    if(e.kind==='document'&&(!onNavigate||onNavigate()))await openDocuments(e.id);
+  }});
+}
 function attachmentDialog(id,onChanged,onReturn,protectedIds){
   showAttachments({getState:()=>state,change,now,error,message,dialog,readFile:id=>store.file(attachmentKey(id)),fingerprint,onChanged,onReturn,protectedIds},id);
 }
@@ -406,9 +415,9 @@ async function openDocuments(initialDocId){
   if(busy)return;
   ++epoch;reader?.destroy();reader=null;source=null;selection=null;position=null;
   await writeQueue;
-  shell(`<div id="documentWorkspace"><header class="topbar"><button class="brand doc-brand" data-doc="exit">${brand()}</button><div class="top-actions"><button class="quiet" data-doc="thoughts">Thoughts</button><button class="quiet" data-doc="attachments">Attachments</button><button class="quiet" data-doc="connections">Topics &amp; Connections</button><button class="quiet" data-doc="organize">Organize</button><button class="quiet" data-doc="global-search">Search all</button><button class="quiet" data-doc="exit">← Library</button></div></header><main class="doc-workspace"><aside class="doc-sidebar"><div class="doc-sidebar-head"><h1>Second Brain</h1><button class="primary" data-doc="new">＋ New document</button></div><label class="sr-only" for="documentSearch">Search documents</label><input type="search" id="documentSearch" placeholder="Search documents…"><label class="sr-only" for="documentGroup">Space or group</label><select id="documentGroup" aria-label="Space or group"></select><div id="documentList"></div></aside><section id="documentEditor" class="doc-editor" aria-label="Document editor"></section></main></div>`);
+  shell(`<div id="documentWorkspace"><header class="topbar"><button class="brand doc-brand" data-doc="exit">${brand()}</button><div class="top-actions"><button class="quiet" data-doc="thoughts">Thoughts</button><button class="quiet" data-doc="garden">Garden</button><button class="quiet" data-doc="attachments">Attachments</button><button class="quiet" data-doc="connections">Topics &amp; Connections</button><button class="quiet" data-doc="organize">Organize</button><button class="quiet" data-doc="global-search">Search all</button><button class="quiet" data-doc="exit">← Library</button></div></header><main class="doc-workspace"><aside class="doc-sidebar"><div class="doc-sidebar-head"><h1>Second Brain</h1><button class="primary" data-doc="new">＋ New document</button></div><label class="sr-only" for="documentSearch">Search documents</label><input type="search" id="documentSearch" placeholder="Search documents…"><label class="sr-only" for="documentGroup">Space or group</label><select id="documentGroup" aria-label="Space or group"></select><div id="documentList"></div></aside><section id="documentEditor" class="doc-editor" aria-label="Document editor"></section></main></div>`);
   const workspace=$('#documentWorkspace');
-  mountDocuments(workspace,{getState:()=>state,change,now,error,message,onExit:library,initialDocId,openAttachments:(id,refresh,protect)=>attachmentDialog(id,refresh,undefined,protect),openSearch:(refresh,guard,protect)=>searchDialog(refresh,guard,protect),getView:getGroup,setView:setGroup,openOrganization:(entity,refresh,guard)=>organizationDialog(entity,refresh,guard),openThoughts:(id,refresh,guard)=>thoughtDialog({thoughtId:id},refresh,guard),openConnections:(entity,refresh,guard)=>networkDialog(entity,refresh,guard)});
+  mountDocuments(workspace,{getState:()=>state,change,now,error,message,onExit:library,initialDocId,openGarden:(refresh,guard)=>gardenDialog(refresh,guard),openAttachments:(id,refresh,protect)=>attachmentDialog(id,refresh,undefined,protect),openSearch:(refresh,guard,protect)=>searchDialog(refresh,guard,protect),getView:getGroup,setView:setGroup,openOrganization:(entity,refresh,guard)=>organizationDialog(entity,refresh,guard),openThoughts:(id,refresh,guard)=>thoughtDialog({thoughtId:id},refresh,guard),openConnections:(entity,refresh,guard)=>networkDialog(entity,refresh,guard)});
 }
 async function home(){if(busy)return;++epoch;reader?.destroy();reader=null;await writeQueue;library();}
 app.addEventListener('click',async e=>{
@@ -420,6 +429,7 @@ app.addEventListener('click',async e=>{
       case 'open':await openBook(id);break;
       case 'library':await home();break;
       case 'documents':await openDocuments();break;
+      case 'garden':gardenDialog();break;
       case 'global-search':searchDialog();break;
       case 'organize':organizationDialog();break;
       case 'organize-book':organizationDialog({kind:'book',id});break;
