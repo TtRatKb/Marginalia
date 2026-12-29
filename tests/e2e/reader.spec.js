@@ -462,3 +462,139 @@ test('Second Brain documents create blocks, reorder, search, restore history and
   await fresh.locator('.doc-list-item').click();fresh.once('dialog',d=>d.accept());await fresh.getByRole('button',{name:'Delete document'}).click();await expect(fresh.getByText('No documents yet.')).toBeVisible();
   await fresh.close();
 });
+
+test('Thoughts link original passages and update embedded documents without copying content',async({page,browser})=>{
+  await page.goto('./');
+  await page.locator('#bookInput').setInputFiles({name:'thought-source.pdf',mimeType:'application/pdf',buffer:Buffer.from(makePdf())});
+  await page.getByRole('button',{name:'Read thought-source'}).click();
+  await expect(page.locator('#position')).toHaveText('Page 1 of 2');
+  await page.getByRole('button',{name:'Page note / tab'}).click();await page.locator('#dialog textarea').fill('Original source note');await page.locator('#dialog button[type=submit]').click();
+  await page.getByRole('button',{name:'Create thought'}).click();
+  await page.locator('#thoughtForm [name=title]').fill('My insight');
+  await page.locator('#thoughtForm [name=body]').fill('Canonical thought');
+  await expect(page.locator('.thought-source')).toContainText('Original source note');
+  await page.getByRole('button',{name:'Save thought'}).click();await expect(page.getByText('Thought saved.')).toBeVisible();
+  await page.getByRole('button',{name:'Close dialog'}).click();
+  await page.getByRole('button',{name:'Library'}).click();
+  await page.getByRole('button',{name:'Second Brain'}).click();
+  await page.getByRole('button',{name:'New document'}).click();await page.getByRole('textbox',{name:'Document title'}).fill('Notebook');
+  await page.locator('#addBlockType').selectOption('thought');await page.getByRole('button',{name:'Add block'}).click();
+  await expect(page.locator('.doc-thought')).toContainText('Canonical thought');
+  await page.getByRole('button',{name:'Save document'}).click();
+  await page.getByRole('button',{name:'Edit thought'}).click();await page.locator('#thoughtForm [name=body]').fill('Updated canonical thought');await page.getByRole('button',{name:'Save thought'}).click();
+  await expect(page.locator('.doc-history')).toContainText('Version history');await page.getByRole('button',{name:'Close dialog'}).click();
+  await expect(page.locator('.doc-thought')).toContainText('Updated canonical thought');
+  await page.getByRole('searchbox',{name:'Search documents'}).fill('Updated canonical');await expect(page.locator('.doc-list-item')).toHaveCount(1);
+  await page.getByRole('button',{name:'Edit thought'}).click();page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'Delete thought'}).click();await expect(page.locator('#dialogNotice')).toContainText('referenced by a document');
+  await page.getByRole('button',{name:/Open thought-source/}).click();await expect(page.locator('.reader-title')).toContainText('thought-source');
+  page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'Delete',exact:true}).click();await expect(page.locator('#notice')).toContainText('linked to a thought');
+  await page.getByRole('button',{name:'Library'}).click();await page.getByRole('button',{name:'Backup',exact:true}).click();
+  const downloadPromise=page.waitForEvent('download');await page.getByRole('button',{name:'Export full backup'}).click();const download=await downloadPromise;
+  const fresh=await browser.newPage({viewport:{width:390,height:844}});await fresh.goto(page.url());await fresh.locator('#restoreInput').setInputFiles(await download.path());await expect(fresh.getByText(/Backup restored:/)).toBeVisible();
+  await fresh.getByRole('button',{name:'Second Brain'}).click();await fresh.locator('.doc-list-item').click();await expect(fresh.locator('.doc-thought')).toContainText('Updated canonical thought');
+  await fresh.close();
+});
+
+test('Topics and Connections show typed backlinks, embedded thoughts and safe navigation with backup',async({page,browser})=>{
+  await page.goto('./');
+  await page.getByRole('button',{name:'Thoughts',exact:true}).click();
+  await page.getByRole('button',{name:'New thought'}).click();await page.locator('#thoughtForm [name=title]').fill('Shared insight');await page.locator('#thoughtForm [name=body]').fill('An idea');await page.getByRole('button',{name:'Save thought'}).click();
+  await expect(page.getByText('Thought saved.')).toBeVisible();await page.getByRole('button',{name:'Close dialog'}).click();
+  await page.getByRole('button',{name:'Second Brain'}).click();await page.getByRole('button',{name:'New document'}).click();await page.getByRole('textbox',{name:'Document title'}).fill('Study notes');
+  await page.locator('#addBlockType').selectOption('thought');await page.getByRole('button',{name:'Add block'}).click();await page.getByRole('button',{name:'Save document'}).click();
+  await expect(page.locator('#documentStatus')).toContainText('Saved');
+  await page.getByRole('button',{name:'Topics & Connections'}).click();await page.getByRole('button',{name:'New topic'}).click();await page.locator('#topicForm [name=title]').fill('Learning');await page.getByRole('button',{name:'Save topic'}).click();
+  await expect(page.locator('.network-heading')).toContainText('Learning');
+  await page.locator('#networkItem').selectOption({label:'Document · Study notes'});
+  await page.locator('#connectionForm [name=target]').selectOption({label:'Topic · Learning'});await page.locator('#connectionForm [name=type]').selectOption('belongs-to');await page.getByRole('button',{name:'Add connection'}).click();
+  await expect(page.locator('.network-links')).toContainText('Belongs to topic');await expect(page.locator('.network-links')).toContainText('Thought · Shared insight');
+  await page.locator('#connectionForm [name=target]').selectOption({label:'Thought · Shared insight'});await page.locator('#connectionForm [name=type]').selectOption('supports');await page.locator('#connectionForm [name=note]').fill('Evidence');await page.getByRole('button',{name:'Add connection'}).click();
+  await expect(page.locator('.network-links')).toContainText('Evidence');
+  await page.locator('#networkItem').selectOption({label:'Thought · Shared insight'});await expect(page.locator('.network-links')).toContainText('Supports · Incoming');await expect(page.locator('.network-links')).toContainText('Embedded in documents');
+  await page.getByRole('button',{name:'Open item'}).click();await expect(page.locator('#thoughtForm [name=title]')).toHaveValue('Shared insight');
+  await page.locator('#thoughtForm').getByRole('button',{name:'Connections',exact:true}).click();await page.locator('#networkItem').selectOption({label:'Topic · Learning'});await expect(page.locator('.network-links')).toContainText('Document · Study notes');
+  page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'Delete topic'}).click();await expect(page.locator('#dialogNotice')).toContainText('Remove its connections');
+  await page.getByRole('button',{name:'Close dialog'}).click();await page.getByRole('button',{name:'Library'}).click();await page.getByRole('button',{name:'Backup',exact:true}).click();
+  const downloadPromise=page.waitForEvent('download');await page.getByRole('button',{name:'Export full backup'}).click();const download=await downloadPromise;
+  const fresh=await browser.newPage({viewport:{width:390,height:844}});await fresh.goto(page.url());await fresh.locator('#restoreInput').setInputFiles(await download.path());await expect(fresh.getByText(/Backup restored:/)).toBeVisible();
+  await fresh.getByRole('button',{name:'Second Brain'}).click();await fresh.getByRole('button',{name:'Topics & Connections'}).click();await fresh.locator('#networkItem').selectOption({label:'Topic · Learning'});
+  await expect(fresh.locator('.network-links')).toContainText('Document · Study notes');await fresh.getByRole('button',{name:'Document · Study notes'}).click();await fresh.getByRole('button',{name:'Open item'}).click();
+  await expect(fresh.getByRole('textbox',{name:'Document title'})).toHaveValue('Study notes');
+  await fresh.close();
+});
+
+test('Spaces, folders, collections and tags filter shared records and restore memberships',async({page,browser})=>{
+  await page.goto('./');
+  await page.locator('#bookInput').setInputFiles({name:'organized.pdf',mimeType:'application/pdf',buffer:Buffer.from(makePdf())});
+  await expect(page.getByRole('button',{name:'Read organized'})).toBeVisible();
+  await page.getByRole('button',{name:'Organize',exact:true}).click();
+  async function create(kind,title,parent){
+    await page.getByRole('button',{name:'New group'}).click();await page.locator('#groupForm [name=kind]').selectOption(kind);
+    if(kind==='space'&&title==='Teaching')await page.locator('#groupForm [name=template]').selectOption({label:'Teaching'});else await page.locator('#groupForm [name=title]').fill(title);if(parent)await page.locator('#groupForm [name=parent]').selectOption({label:parent});
+    await page.getByRole('button',{name:'Save group'}).click();await expect(page.locator('.org-detail')).toContainText(title);
+  }
+  await create('space','Teaching');await create('space','Fiction');await create('folder','Work');await create('folder','Maths','Work');await create('collection','Resources');await create('tag','Insight');
+  await page.getByRole('button',{name:'Assign items'}).click();await page.locator('#orgEntity').selectOption({label:'Book · organized'});
+  await page.locator('#organizationForm [name=folder]').selectOption({label:'Work / Maths'});
+  for(const name of ['Teaching','Fiction','Resources','Insight'])await page.getByRole('checkbox',{name,exact:true}).check();
+  await page.getByRole('button',{name:'Save assignments'}).click();await expect(page.getByText('Assignments saved.')).toBeVisible();
+  await page.getByRole('button',{name:'Close dialog'}).click();
+  for(const label of ['Teaching','Fiction','Work','Work / Maths','Resources','Insight']){await page.locator('#libraryGroup').selectOption({label});await expect(page.getByRole('button',{name:'Read organized'})).toBeVisible();}
+  await page.locator('#libraryGroup').selectOption({label:'Teaching'});await page.getByRole('button',{name:'Second Brain'}).click();await expect(page.locator('#documentGroup option:checked')).toHaveText('Teaching');
+  await page.getByRole('button',{name:'New document'}).click();await page.getByRole('textbox',{name:'Document title'}).fill('Teaching note');await page.getByRole('button',{name:'Save document'}).click();await expect(page.locator('.doc-list-item')).toContainText('Teaching note');
+  await page.locator('#documentGroup').selectOption({label:'Fiction'});await expect(page.locator('.doc-list-item')).toHaveCount(0);await page.locator('#documentGroup').selectOption({label:'Teaching'});await expect(page.locator('.doc-list-item')).toHaveCount(1);
+  await page.getByRole('button',{name:'Thoughts',exact:true}).click();await page.getByRole('button',{name:'New thought'}).click();await page.locator('#thoughtForm [name=title]').fill('Teaching thought');await page.locator('#thoughtForm [name=body]').fill('A teaching idea');await page.getByRole('button',{name:'Save thought'}).click();await expect(page.getByText('Thought saved.')).toBeVisible();await page.getByRole('button',{name:'All thoughts'}).click();await expect(page.locator('.thought-list')).toContainText('Teaching thought');await page.locator('#thoughtGroup').selectOption({label:'Fiction'});await expect(page.locator('.thought-list')).not.toContainText('Teaching thought');await page.getByRole('button',{name:'Close dialog'}).click();
+  await page.getByRole('button',{name:'Library'}).click();await page.getByRole('button',{name:'Backup',exact:true}).click();const dl=page.waitForEvent('download');await page.getByRole('button',{name:'Export full backup'}).click();const download=await dl;
+  const fresh=await browser.newPage({viewport:{width:390,height:844}});await fresh.goto(page.url());await fresh.locator('#restoreInput').setInputFiles(await download.path());await expect(fresh.getByRole('button',{name:'Read organized'})).toBeVisible();
+  await fresh.locator('#libraryGroup').selectOption({label:'Work'});await expect(fresh.getByRole('button',{name:'Read organized'})).toBeVisible();await fresh.getByRole('button',{name:'Second Brain'}).click();await fresh.locator('#documentGroup').selectOption({label:'Teaching'});await expect(fresh.locator('.doc-list-item')).toContainText('Teaching note');await fresh.close();
+});
+
+test('Global search opens saved passages and rules suggest, automatically assign and undo without changing notes',async({page,browser})=>{
+  await page.goto('./');
+  await page.locator('#bookInput').setInputFiles({name:'search-source.pdf',mimeType:'application/pdf',buffer:Buffer.from(makePdf())});await page.getByRole('button',{name:'Read search-source'}).click();await expect(page.locator('#position')).toHaveText('Page 1 of 2');
+  await page.getByRole('button',{name:'Page note / tab'}).click();await page.locator('[name=body]').fill('Unique passage clue');await page.getByRole('button',{name:'Save annotation'}).click();
+  await page.getByRole('button',{name:'Library'}).click();await page.getByRole('button',{name:'Search all'}).click();await page.locator('#globalSearchQuery').fill('Unique passage clue');await expect(page.locator('.search-results')).toContainText('search-source');
+  await page.locator('.search-results button').click();await expect(page.locator('#position')).toHaveText('Page 1 of 2');
+  await page.getByRole('button',{name:'Library'}).click();await page.getByRole('button',{name:'Organize',exact:true}).click();
+  await page.getByRole('button',{name:'New group'}).click();await page.locator('#groupForm [name=title]').fill('Teaching');await page.getByRole('button',{name:'Save group'}).click();await expect(page.locator('.org-detail')).toContainText('Teaching');
+  await page.getByRole('button',{name:'New group'}).click();await page.locator('#groupForm [name=kind]').selectOption('tag');await page.locator('#groupForm [name=title]').fill('Retrieval');await page.getByRole('button',{name:'Save group'}).click();
+  await page.getByRole('button',{name:'Rules',exact:true}).click();
+  async function createRule(name,kind,field,match,term,group,mode){
+    await page.getByRole('button',{name:'New rule'}).click();const f=page.locator('#organizationRuleForm');await f.locator('[name=name]').fill(name);await f.locator('[name=entityKind]').selectOption(kind);await f.locator('[name=field]').selectOption(field);await f.locator('[name=match]').selectOption(match);await f.locator('[name=term]').fill(term);await f.locator('[name=groupId]').selectOption({label:group});await f.locator('[name=mode]').selectOption(mode);await page.getByRole('button',{name:'Save rule'}).click();await expect(page.locator('.rule-list')).toContainText(name);
+  }
+  await createRule('Auto lesson','document','title','exact','Lesson plan','Space · Teaching','auto');
+  await createRule('Retrieval keyword','thought','text','contains','retrieval','Tag · Retrieval','suggest');
+  await page.getByRole('button',{name:'Close dialog'}).click();await page.getByRole('button',{name:'Second Brain'}).click();await page.getByRole('button',{name:'New document'}).click();await page.getByRole('textbox',{name:'Document title'}).fill('Lesson plan');await page.getByRole('textbox',{name:'Text block 1'}).fill('A private note');await page.getByRole('button',{name:'Save document'}).click();await expect(page.locator('#documentStatus')).toContainText('Saved');
+  await page.locator('#documentGroup').selectOption({label:'Teaching'});await expect(page.locator('.doc-list-item')).toContainText('Lesson plan');await page.locator('#documentGroup').selectOption({label:'All spaces & groups'});
+  await page.getByRole('button',{name:'Thoughts',exact:true}).click();await page.getByRole('button',{name:'New thought'}).click();await page.locator('#thoughtForm [name=title]').fill('Study thought');await page.locator('#thoughtForm [name=body]').fill('Retrieval practice helps');await page.getByRole('button',{name:'Save thought'}).click();await expect(page.getByText('Thought saved.')).toBeVisible();await page.getByRole('button',{name:'Close dialog'}).click();
+  await page.getByRole('button',{name:'Search all'}).click();await page.locator('#globalSearchQuery').fill('private note');await expect(page.locator('.search-results')).toContainText('Lesson plan');await page.getByRole('button',{name:'Organization rules'}).click();await page.getByRole('button',{name:'Suggestions',exact:true}).click();await expect(page.locator('.rule-list')).toContainText('Study thought');await page.getByRole('button',{name:'Apply',exact:true}).click();
+  await page.getByRole('button',{name:'History',exact:true}).click();await expect(page.locator('.rule-list')).toContainText('Auto lesson');await page.locator('.connection-card').filter({hasText:'Auto lesson'}).getByRole('button',{name:'Undo'}).click();await expect(page.locator('.connection-card').filter({hasText:'Auto lesson'})).toContainText('Undone');
+  await page.getByRole('button',{name:'Rules',exact:true}).click();await page.getByRole('button',{name:'Run automatic rules'}).click();await expect(page.getByText('0 automatic assignments applied.')).toBeVisible();
+  await page.getByRole('button',{name:'Close dialog'}).click();await page.locator('#documentGroup').selectOption({label:'Teaching'});await expect(page.locator('.doc-list-item')).toHaveCount(0);await page.locator('#documentGroup').selectOption({label:'All spaces & groups'});await expect(page.getByRole('textbox',{name:'Text block 1'})).toHaveValue('A private note');
+  await page.getByRole('button',{name:'Library'}).click();await page.getByRole('button',{name:'Backup',exact:true}).click();const dl=page.waitForEvent('download');await page.getByRole('button',{name:'Export full backup'}).click();const download=await dl;
+  const fresh=await browser.newPage({viewport:{width:390,height:844}});await fresh.goto(page.url());await fresh.locator('#restoreInput').setInputFiles(await download.path());await expect(fresh.getByRole('button',{name:'Read search-source'})).toBeVisible();await fresh.getByRole('button',{name:'Search all'}).click();await fresh.locator('#globalSearchQuery').fill('Retrieval');await expect(fresh.locator('.search-results')).toContainText('Study thought');await fresh.getByRole('button',{name:'Organization rules'}).click();await fresh.getByRole('button',{name:'History',exact:true}).click();await expect(fresh.locator('.rule-list')).toContainText('Undone');await fresh.close();
+});
+
+test('Local attachments link to documents and thoughts and survive an original-file backup',async({page,browser})=>{
+  await page.goto('./');
+  await page.getByRole('button',{name:'Attachments',exact:true}).click();
+  await page.locator('#attachmentInput').setInputFiles({name:'handwritten.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4v6ABAATBAiA5f0HNAAAAAElFTkSuQmCC','base64')});
+  await expect(page.locator('#attachmentPreview')).toBeVisible();
+  await page.locator('#attachmentForm [name=title]').fill('Handwritten sketch');
+  await page.locator('#attachmentForm [name=description]').fill('Unique diagram');
+  await page.getByRole('button',{name:'Save attachment'}).click();await expect(page.getByText('Attachment saved.')).toBeVisible();
+  const original=page.waitForEvent('download');await page.getByRole('button',{name:'Download original'}).click();expect((await original).suggestedFilename()).toBe('handwritten.png');
+  await page.getByRole('button',{name:'Close dialog'}).click();
+  await page.getByRole('button',{name:'Second Brain'}).click();await page.getByRole('button',{name:'New document'}).click();await page.getByRole('textbox',{name:'Document title'}).fill('Study plan');
+  await page.locator('#addBlockType').selectOption('attachment');await page.getByRole('button',{name:'Add block'}).click();await expect(page.locator('.type-attachment')).toContainText('Handwritten sketch');
+  await page.getByRole('button',{name:'Save document'}).click();await expect(page.getByText('Document saved.')).toBeVisible();
+  await page.getByRole('button',{name:'Open attachment'}).click();await expect(page.locator('#attachmentPreview')).toBeVisible();page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'Delete attachment'}).click();await expect(page.locator('#dialogNotice')).toContainText('referenced');
+  await page.getByRole('button',{name:'Close dialog'}).click();
+  await page.getByRole('button',{name:'Thoughts',exact:true}).click();await page.getByRole('button',{name:'New thought'}).click();await page.locator('#thoughtForm [name=title]').fill('Thought about sketch');await page.locator('#thoughtForm [name=body]').fill('My insight');
+  await page.locator('#thoughtForm [name=attachment]').selectOption({label:'Handwritten sketch'});await page.getByRole('button',{name:'Link attachment',exact:true}).click();await page.getByRole('button',{name:'Handwritten sketch'}).click();await expect(page.locator('#attachmentPreview')).toBeVisible();await page.getByRole('button',{name:'Back to thought'}).click();await expect(page.locator('#thoughtForm [name=body]')).toHaveValue('My insight');
+  await page.getByRole('button',{name:'Save thought'}).click();await expect(page.getByText('Thought saved.')).toBeVisible();await page.getByRole('button',{name:'Close dialog'}).click();
+  await page.getByRole('button',{name:'Library'}).click();await page.getByRole('button',{name:'Backup',exact:true}).click();const dl=page.waitForEvent('download');await page.getByRole('button',{name:'Export full backup'}).click();const download=await dl;
+  const fresh=await browser.newPage({viewport:{width:390,height:844}});await fresh.goto(page.url());await fresh.locator('#restoreInput').setInputFiles(await download.path());await expect(fresh.getByText(/Backup restored:/)).toBeVisible();
+  await fresh.getByRole('button',{name:'Search all'}).click();await fresh.locator('#globalSearchQuery').fill('Unique diagram');await expect(fresh.locator('.search-results')).toContainText('Handwritten sketch');await expect(fresh.locator('.search-results')).toContainText('Thought about sketch');
+  await fresh.locator('#globalSearchKind').selectOption('attachment');await fresh.locator('[data-search-result]').click();await expect(fresh.locator('#attachmentPreview')).toBeVisible();await expect(fresh.locator('#attachmentForm')).toContainText('1 documents (including history) and 1 thoughts');await fresh.close();
+});

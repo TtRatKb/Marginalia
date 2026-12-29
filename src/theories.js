@@ -34,6 +34,7 @@ export function removeTheory(state,id){
   state.theories=(state.theories||[]).filter(t=>t.id!==id);
 }
 export function removeAnnotation(state,id){
+  if(state.thoughts?.some(t=>t.sources.some(r=>r.annotationId===id)))throw Error('This annotation is linked to a thought. Unlink it in Thoughts before deleting it.');
   if(state.theories?.some(t=>t.evidence.some(e=>e.annotationId===id)))throw Error('This annotation is linked to a theory. Unlink it in Theory Tracker before deleting it.');
   state.annotations=state.annotations.filter(a=>a.id!==id);
 }
