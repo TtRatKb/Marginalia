@@ -377,3 +377,14 @@ test('PDF freehand anchors validate and round-trip with existing text, page note
   await db.change(s=>{s.attachments=[];});const withAttachments=await readBackup(await exportBackup(db));assert.deepEqual(withAttachments.data.attachments,[]);
   db.close();fresh.close();
 });
+
+test('Garden is a derived filtered view with voluntary rediscovery and no mutation',async()=>{
+  const {gardenItems,nextRediscovery}=await import('../src/garden.js');
+  const {saveThought}=await import('../src/thoughts.js');const {documentDraft,saveDocument}=await import('../src/documents.js');const {saveTopic}=await import('../src/connections.js');const {saveGroup,setEntityGroups}=await import('../src/organization.js');
+  const db=await openStore(uid()),a='2026-01-01T10:00:00Z',b='2026-01-02T10:00:00Z',thought={id:uid(),title:'Remember this',body:'Practice retrieval daily',sources:[]},doc=documentDraft(),topic={id:uid(),title:'Learning',description:'Recall'},group={id:uid(),kind:'space',title:'Teaching'};
+  doc.title='Study plan';await db.change(s=>{saveThought(s,thought,null,a);saveDocument(s,doc,null,b);saveTopic(s,topic,null,b);saveGroup(s,group,null,a);setEntityGroups(s,{kind:'thought',id:thought.id},[group.id],[],a);});
+  const state=await db.read(),before=structuredClone(state),all=gardenItems(state);
+  assert.equal(all.length,3);assert.equal(gardenItems(state,{query:'retrieval',group:group.id})[0].id,thought.id);assert.equal(gardenItems(state,{kind:'document'})[0].id,doc.id);assert.equal(gardenItems(state,{sort:'oldest'})[0].id,thought.id);
+  const seen=new Set();assert.equal(new Set([nextRediscovery(all,seen,()=>0).key,nextRediscovery(all,seen,()=>0).key,nextRediscovery(all,seen,()=>0).key]).size,3);
+  assert.deepEqual(state,before);db.close();
+});
