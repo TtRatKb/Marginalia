@@ -1,3 +1,4 @@
+import {showBridge} from './bridge-workspace.js';
 import {expandBookFile} from './book-import.js';
 import {showRecall} from './recall-workspace.js';
 import {showGarden} from './garden-workspace.js';
@@ -52,7 +53,7 @@ function getGroup(){if(activeGroup&&!state.groups?.some(g=>g.id===activeGroup))a
 function setGroup(id){activeGroup=state.groups?.some(g=>g.id===id)?id:'';}
 function library(){
   source=null;selection=null;position=null;
-  shell(`<header class="topbar"><a class="brand" href="#library">${brand()}</a><div class="top-actions"><button data-action="documents" class="quiet">Second Brain</button><button data-action="garden" class="quiet">Garden</button><button data-action="thoughts" class="quiet">Thoughts</button><button data-action="attachments" class="quiet">Attachments</button><button data-action="organize" class="quiet">Organize</button><button data-action="global-search" class="quiet">Search all</button><button data-action="categories" class="quiet">Tab Studio</button><button data-action="backup" class="quiet">Backup</button><button data-action="import" class="primary">＋ Import book</button></div></header>
+  shell(`<header class="topbar"><a class="brand" href="#library">${brand()}</a><div class="top-actions"><button data-action="documents" class="quiet">Second Brain</button><button data-action="garden" class="quiet">Garden</button><button data-action="thoughts" class="quiet">Thoughts</button><button data-action="attachments" class="quiet">Attachments</button><button data-action="organize" class="quiet">Organize</button><button data-action="global-search" class="quiet">Search all</button><button data-action="categories" class="quiet">Tab Studio</button><button data-action="bridge" class="quiet">ChatGPT Bridge</button><button data-action="backup" class="quiet">Backup</button><button data-action="import" class="primary">＋ Import book</button></div></header>
   <main class="library"><section class="library-intro"><div><p class="eyebrow">YOUR PERSONAL LIBRARY</p><h1>A place for your thoughts.</h1><p>Read, mark the moments that matter, and return to them anytime.</p></div><div class="library-count"><strong>${state.sources.length}</strong><span> ${state.sources.length===1?'book':'books'} in your library</span></div></section>
   <section id="continue"></section>
   <button type="button" class="book-drop-zone" id="bookDrop" data-action="import"><span class="book-drop-icon" aria-hidden="true">↓</span><span><strong>Drop EPUB, PDF or ZIP files here</strong><small>or choose files · Multiple books supported</small></span></button><div id="bookImportResults" hidden></div>
@@ -483,6 +484,7 @@ app.addEventListener('click',async e=>{
       case 'thought-from-note':{const a=state.annotations.find(a=>a.id===id);if(a)thoughtDialog({ref:{sourceId:a.sourceId,annotationId:a.id}});break;}
       case 'remove':{const s=state.sources.find(x=>x.id===id);if(s&&confirm('Remove "'+s.title+'"? Its local book file, reading progress and ALL annotations will be permanently deleted. Export a backup first if you want to keep them.')){await change((st,files)=>removeSource(st,files,id));renderBooks();message('Book removed.');}break;}
       case 'backup':backupDialog();break;
+      case 'bridge':await writeQueue;showBridge({getState:()=>state,change,now,error,message,dialog,onChanged:()=>{if($('#libraryGroup'))renderBooks();}});break;
       case 'restore':$('#dialog').close();$('#restoreInput').click();break;
       case 'export':await download();break;
       case 'categories':studio();break;

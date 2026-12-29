@@ -722,3 +722,33 @@ test('Drag-and-drop and multi-file ZIP import retain valid books even when anoth
   await page.reload();await expect(page.locator('#books .book-card')).toHaveCount(3);
   await page.getByRole('button',{name:'Read Garden of Notes'}).click();await expect(page.frameLocator('#readerHost iframe').locator('#quote')).toBeVisible();
 });
+
+test('ChatGPT Bridge selects private context, previews skip/add/replace, and persists the approved changes',async({page,browser})=>{
+  const remote=[];page.on('request',r=>{if(/^https?:/.test(r.url())&&!r.url().startsWith('http://127.0.0.1:4173'))remote.push(r.url());});
+  await page.setViewportSize({width:390,height:844});await page.goto('/');
+  const bridge=()=>page.getByRole('button',{name:'ChatGPT Bridge',exact:true}).click();
+  const importJson=()=>page.getByRole('button',{name:'Import JSON',exact:true}).click();
+  const envelope=records=>JSON.stringify({format:'marginalia-bridge',schemaVersion:1,records});
+  await bridge();await importJson();
+  await page.locator('#bridgeJson').fill('bad json');await page.getByRole('button',{name:'Preview JSON'}).click();await expect(page.locator('#dialogNotice')).toContainText('Invalid JSON');
+  await page.locator('#bridgeJson').fill(envelope([{kind:'thought',title:'Reading thought',body:'Original <script>literal</script>'},{kind:'thought',title:'Skipped thought',body:'Not imported'}]));
+  await page.getByRole('button',{name:'Preview JSON'}).click();await expect(page.locator('#bridgeSummary')).toHaveText('0 of 2 selected');await expect(page.getByRole('button',{name:'Import selected'})).toBeDisabled();
+  await page.getByLabel('Action for record 1').selectOption('add');await expect(page.locator('.bridge-record').first().locator('pre')).toContainText('Original <script>literal</script>');await expect(page.locator('.bridge-comparison script')).toHaveCount(0);
+  await page.getByRole('button',{name:'Import selected'}).click();await expect(page.locator('#dialog')).not.toBeVisible();
+  await bridge();await page.getByRole('button',{name:'Generate prompt'}).click();await expect(page.locator('#bridgePrompt')).not.toHaveValue(/Reading thought/);
+  await page.locator('#bridgeChoices').getByRole('checkbox',{name:/Reading thought/}).check();await page.locator('#bridgeRequest').fill('Polish my thought');await page.getByRole('button',{name:'Generate prompt'}).click();
+  const text=await page.locator('#bridgePrompt').inputValue();expect(text).toContain('Original <script>literal</script>');expect(text).not.toContain('Skipped thought');expect(text).toContain('Polish my thought');
+  const [picked]=JSON.parse(text.split('Selected context (private; only what I selected):\n')[1].split('\n\nMy request / dictation:')[0]);
+  await importJson();
+  const result=envelope([{kind:'thought',title:'Updated thought',body:'Revised wording',target:{id:picked.id,updatedAt:picked.updatedAt}}]);
+  await page.locator('#bridgeFile').setInputFiles({name:'bridge.json',mimeType:'application/json',buffer:Buffer.from(result)});
+  await expect(page.locator('#bridgeJson')).toHaveValue(result);await page.getByRole('button',{name:'Preview JSON'}).click();
+  await page.getByLabel('Action for record 1').selectOption('replace');await expect(page.locator('.bridge-comparison')).toContainText('Original');await expect(page.locator('.bridge-comparison')).toContainText('Revised wording');
+  page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'Import selected'}).click();await expect(page.locator('#dialog')).not.toBeVisible();
+  await page.reload();await page.getByRole('button',{name:'Thoughts',exact:true}).click();await expect(page.locator('.thought-list')).toContainText('Updated thought');await expect(page.locator('.thought-list')).not.toContainText('Skipped thought');
+  await page.locator('.thought-list').getByRole('button',{name:/Updated thought/}).click();await expect(page.locator('#thoughtForm [name=body]')).toHaveValue('Revised wording');await expect(page.locator('.doc-history')).toContainText('Reading thought');
+  expect(remote).toEqual([]);
+  await page.getByRole('button',{name:'Close dialog'}).click();await page.getByRole('button',{name:'Backup',exact:true}).click();
+  const dl=page.waitForEvent('download');await page.getByRole('button',{name:'Export full backup'}).click();const download=await dl;
+  const fresh=await browser.newPage();await fresh.goto('/');await fresh.locator('#restoreInput').setInputFiles(await download.path());await expect(fresh.getByText(/Backup restored:/)).toBeVisible();await fresh.getByRole('button',{name:'Thoughts',exact:true}).click();await expect(fresh.locator('.thought-list')).toContainText('Updated thought');await fresh.close();
+});
