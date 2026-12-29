@@ -1,3 +1,4 @@
+import {validTheory} from './theories.js';
 import JSZip from 'jszip';
 import {validReaction} from './reactions.js';
 import {validTabDesign,validTabSet} from './tab-studio.js';
@@ -72,6 +73,7 @@ export function removeSource(state,files,id) {
   state.progress=state.progress.filter(s=>s.sourceId!==id);
   state.annotations=state.annotations.filter(s=>s.sourceId!==id);
   if(state.readingSessions)state.readingSessions=state.readingSessions.filter(s=>s.sourceId!==id);
+  if(state.theories)state.theories=state.theories.filter(t=>t.sourceId!==id);
   files.delete(id);
 }
 export function sessionsFor(state,sourceId){
@@ -146,8 +148,8 @@ function validAnnotation(a,kind,schema){
 }
 function unique(items,key){return items.every(x=>x&&isId(x[key]))&&new Set(items.map(x=>x[key])).size===items.length;}
 export function validateManifest(m) {
-  const fail=()=>{throw Error('Invalid or unsupported backup (expected schema version 1–5).');};
-  if(!m||![1,2,3,4,5].includes(m.schemaVersion)||!isDate(m.exportedAt)||!['sources','progress','tabCategories','annotations'].every(k=>Array.isArray(m[k])))fail();
+  const fail=()=>{throw Error('Invalid or unsupported backup (expected schema version 1–7).');};
+  if(!m||![1,2,3,4,5,6,7].includes(m.schemaVersion)||!isDate(m.exportedAt)||!['sources','progress','tabCategories','annotations'].every(k=>Array.isArray(m[k])))fail();
   if(!unique(m.sources,'id')||!unique(m.progress,'sourceId')||!unique(m.tabCategories,'id')||!unique(m.annotations,'id'))fail();
   const sources=new Map(m.sources.map(s=>[s.id,s])), cats=new Set(m.tabCategories.map(c=>c.id));
   const studio=m.schemaVersion===3||(m.schemaVersion>=4&&(m.tabDesigns!==undefined||m.tabSets!==undefined));
@@ -161,7 +163,8 @@ export function validateManifest(m) {
   if(m.tabCategories.some(c=>!isStr(c.name)||!color(c.color)||!isDate(c.createdAt)||(c.scope!==undefined&&typeof c.scope!=='string')))fail();
   if(m.progress.some(p=>!sources.has(p.sourceId)||!validLocation(p.location,sources.get(p.sourceId).kind)||!isDate(p.updatedAt)||(p.percent!==undefined&&(!Number.isFinite(p.percent)||p.percent<0||p.percent>100))))fail();
   if(m.annotations.some(a=>!sources.has(a.sourceId)||!validAnnotation(a,sources.get(a.sourceId).kind,m.schemaVersion)||!timestamps(a)|| (a.kind==='tab'&&!cats.has(a.categoryId))|| (a.categoryId!==undefined&&!cats.has(a.categoryId))||['textSnippet','body'].some(k=>a[k]!==undefined&&typeof a[k]!=='string')))fail();
-  const sessionData=m.schemaVersion===5;
+  if(m.annotations.some(a=>a.favourite!==undefined&&(m.schemaVersion<6||typeof a.favourite!=='boolean')))fail();
+  const sessionData=m.schemaVersion===5||(m.schemaVersion>=6&&m.readingSessions!==undefined);
   if(sessionData){
     if(!Array.isArray(m.readingSessions)||!unique(m.readingSessions,'id'))fail();
     const byId=new Map(m.readingSessions.map(s=>[s.id,s])),numbers=new Set();
@@ -181,11 +184,14 @@ export function validateManifest(m) {
     }
     if(m.annotations.some(a=>sessionSources.has(a.sourceId)?byId.get(a.sessionId)?.sourceId!==a.sourceId:a.sessionId!==undefined))fail();
   }else if(m.readingSessions!==undefined||m.sources.some(s=>s.activeSessionId!==undefined)||m.annotations.some(a=>a.sessionId!==undefined))fail();
-  return Object.fromEntries(['sources','progress','tabCategories','annotations',...(studio?['tabDesigns','tabSets']:[]),...(sessionData?['readingSessions']:[])].map(k=>[k,m[k]]));
+  const theoryData=m.schemaVersion===7;
+  if(theoryData&&(!Array.isArray(m.theories)||!unique(m.theories,'id')||m.theories.some(t=>!validTheory(t,m))))fail();
+  if(!theoryData&&m.theories!==undefined)fail();
+  return Object.fromEntries(['sources','progress','tabCategories','annotations',...(studio?['tabDesigns','tabSets']:[]),...(sessionData?['readingSessions']:[]),...(theoryData?['theories']:[])].map(k=>[k,m[k]]));
 }
 export async function exportBackup(store) {
   const {state,files}=await store.snapshot();
-  const manifest={schemaVersion:state.readingSessions?5:state.annotations.some(a=>a.kind==='reaction')?4:state.tabDesigns||state.tabSets?3:2,exportedAt:now(),...state};
+  const manifest={schemaVersion:state.theories?7:state.annotations.some(a=>a.favourite!==undefined)?6:state.readingSessions?5:state.annotations.some(a=>a.kind==='reaction')?4:state.tabDesigns||state.tabSets?3:2,exportedAt:now(),...state};
   validateManifest(manifest);
   const zip=new JSZip();zip.file('manifest.json',JSON.stringify(manifest,null,2));
   for(const s of state.sources){const blob=files.get(s.id);if(!blob)throw Error('Missing local book: '+s.title);zip.file('books/'+s.id,await blob.arrayBuffer());}
@@ -209,6 +215,7 @@ export async function readBackup(blob) {
 export function mergeBackup(state,files,backup) {
   const {data,files:incoming}=backup;
   if(data.sources.some(s=>state.sources.some(old=>old.id===s.id||old.fileFingerprint===s.fileFingerprint)))throw Error('Backup contains a book already in this library. Nothing was restored.');
+  if(data.theories?.some(t=>state.theories?.some(old=>old.id===t.id)))throw Error('Theory ID conflict. Nothing was restored.');
   if(data.readingSessions?.some(s=>state.readingSessions?.some(old=>old.id===s.id)))throw Error('Reading session ID conflict. Nothing was restored.');
   if(data.annotations.some(a=>state.annotations.some(old=>old.id===a.id)))throw Error('Annotation ID conflict. Nothing was restored.');
   const pristine=!state.sources.length&&!state.annotations.length&&!state.tabDesigns?.length&&!state.tabSets?.length&&state.tabCategories.every(c=>defaults().tabCategories.some(d=>d.id===c.id&&d.name===c.name&&d.color===c.color&&d.scope===c.scope&&!c.designId));
@@ -233,4 +240,5 @@ export function mergeBackup(state,files,backup) {
   for(const s of data.sources)addSource(state,files,s,incoming.get(s.id));
   state.progress.push(...data.progress);state.annotations.push(...data.annotations);
   if(data.readingSessions){state.readingSessions??=[];state.readingSessions.push(...data.readingSessions);}
+  if(data.theories){state.theories??=[];state.theories.push(...data.theories);}
 }
