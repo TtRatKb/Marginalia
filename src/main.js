@@ -1,3 +1,4 @@
+import {mountDocuments} from './document-workspace.js';
 import {theoryStatuses,evidenceStances,theoryStatusLabel,evidenceStanceLabel,theoriesFor,evidenceFor,saveTheory,removeTheory,removeAnnotation} from './theories.js';
 import {memoryFilters,isFavourite,toggleFavourite,memoriesFor} from './memories.js';
 import {reactions,reactionLabel,validReaction,samePassage} from './reactions.js';
@@ -35,7 +36,7 @@ function shell(content){
 function brand(){return '<span class="brand-mark" aria-hidden="true">m.</span><span class="wordmark">Marginalia</span>';}
 function library(){
   source=null;selection=null;position=null;
-  shell(`<header class="topbar"><a class="brand" href="#library">${brand()}</a><div class="top-actions"><button data-action="categories" class="quiet">Tab Studio</button><button data-action="backup" class="quiet">Backup</button><button data-action="import" class="primary">＋ Import book</button></div></header>
+  shell(`<header class="topbar"><a class="brand" href="#library">${brand()}</a><div class="top-actions"><button data-action="documents" class="quiet">Second Brain</button><button data-action="categories" class="quiet">Tab Studio</button><button data-action="backup" class="quiet">Backup</button><button data-action="import" class="primary">＋ Import book</button></div></header>
   <main class="library"><section class="library-intro"><div><p class="eyebrow">YOUR PERSONAL LIBRARY</p><h1>A place for your thoughts.</h1><p>Read, mark the moments that matter, and return to them anytime.</p></div><div class="library-count"><strong>${state.sources.length}</strong><span> ${state.sources.length===1?'book':'books'} in your library</span></div></section>
   <section id="continue"></section>
   <section class="collection"><div class="collection-head"><h2>All books</h2><div class="filters"><label class="sr-only" for="search">Search titles</label><input id="search" type="search" placeholder="Search titles…" value="${esc(search)}"><select id="format" aria-label="Filter format"><option value="all">All formats</option><option value="epub">EPUB</option><option value="pdf">PDF</option></select></div></div><div id="books" class="books"></div></section>
@@ -131,10 +132,10 @@ async function deleteStudioItem(kind,id){
   });if(source)renderAnnotations();studio(kind==='design'?'designs':'sets');
 }
 function backupDialog(){
-  dialog('Your data, yours to keep',`<p>Download a ZIP containing your books, reading sessions, positions, notes, tabs and categories. Store it somewhere safe.</p><p>Restoring adds books without overwriting existing data. Duplicate books or conflicting categories cause the entire restore to stop. Use an empty library to restore a complete backup.</p><div class="dialog-actions"><button data-action="restore" class="quiet">Restore ZIP</button><button data-action="export" class="primary">Export full backup</button></div>`);
+  dialog('Your data, yours to keep',`<p>Download a ZIP containing your books, reading sessions, positions, annotations, tabs, categories and Second Brain documents including version history. Store it somewhere safe.</p><p>Restoring adds books without overwriting existing data. Duplicate books or conflicting categories cause the entire restore to stop. Use an empty library to restore a complete backup.</p><div class="dialog-actions"><button data-action="restore" class="quiet">Restore ZIP</button><button data-action="export" class="primary">Export full backup</button></div>`);
 }
 async function restore(file){
-  await task(async()=>{const backup=await readBackup(file);await change((st,files)=>mergeBackup(st,files,backup));library();message('Backup restored: '+backup.data.sources.length+' books, '+backup.data.annotations.length+' annotations.');},'Validating backup and restoring…');
+  await task(async()=>{const backup=await readBackup(file);await change((st,files)=>mergeBackup(st,files,backup));library();message('Backup restored: '+backup.data.sources.length+' books, '+backup.data.annotations.length+' annotations'+(backup.data.documents?.length?', '+backup.data.documents.length+' documents':'')+'.');},'Validating backup and restoring…');
 }
 async function download(){
   $('#dialog').close();
@@ -339,6 +340,13 @@ function annotate(existing,forcePage=false){
     });d.close();clearSelection();renderAnnotations();message('Annotation saved.');}catch(e){error(e);}
   };
 }
+async function openDocuments(){
+  if(busy)return;
+  await writeQueue;
+  shell(`<div id="documentWorkspace"><header class="topbar"><button class="brand doc-brand" data-doc="exit">${brand()}</button><div class="top-actions"><button class="quiet" data-doc="exit">← Library</button></div></header><main class="doc-workspace"><aside class="doc-sidebar"><div class="doc-sidebar-head"><h1>Second Brain</h1><button class="primary" data-doc="new">＋ New document</button></div><label class="sr-only" for="documentSearch">Search documents</label><input type="search" id="documentSearch" placeholder="Search documents…"><div id="documentList"></div></aside><section id="documentEditor" class="doc-editor" aria-label="Document editor"></section></main></div>`);
+  const workspace=$('#documentWorkspace');
+  mountDocuments(workspace,{getState:()=>state,change,now,error,message,onExit:library});
+}
 async function home(){if(busy)return;++epoch;reader?.destroy();reader=null;await writeQueue;library();}
 app.addEventListener('click',async e=>{
   const b=e.target.closest('[data-action]');if(!b)return;
@@ -348,6 +356,7 @@ app.addEventListener('click',async e=>{
       case 'import':if(!busy)$('#bookInput').click();break;
       case 'open':await openBook(id);break;
       case 'library':await home();break;
+      case 'documents':await openDocuments();break;
       case 'remove':{const s=state.sources.find(x=>x.id===id);if(s&&confirm('Remove "'+s.title+'"? Its local book file, reading progress and ALL annotations will be permanently deleted. Export a backup first if you want to keep them.')){await change((st,files)=>removeSource(st,files,id));renderBooks();message('Book removed.');}break;}
       case 'backup':backupDialog();break;
       case 'restore':$('#dialog').close();$('#restoreInput').click();break;
