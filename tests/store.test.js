@@ -363,3 +363,17 @@ test('Attachment references, metadata, original bytes and schema 13 are preserve
   await db.change((s,f)=>{deleteThought(s,thought.id,a);deleteDocument(s,draft.id,b);removeAttachment(s,f,id,b);});
   assert.equal(await db.file(attachmentKey(id)),undefined);db.close();fresh.close();
 });
+
+test('PDF freehand anchors validate and round-trip with existing text, page notes and attachment metadata',async()=>{
+  const {validPdfInkAnchor}=await import('../src/pdf-geometry.js');
+  const db=await openStore(uid()),fresh=await openStore(uid()),a='2026-01-01T10:00:00Z',id=uid(),blob=new Blob([makePdf()]);
+  const source={id,kind:'pdf',title:'Ink',filename:'ink.pdf',fileFingerprint:await fingerprint(blob),createdAt:a,updatedAt:a};
+  const ink={version:3,format:'pdf',page:1,width:.018,points:[{x:.1,y:.3},{x:.2,y:.32},{x:.5,y:.3}]};
+  assert.equal(validPdfInkAnchor(ink),true);assert.equal(validPdfInkAnchor({...ink,points:[{x:1.1,y:.3},{x:.2,y:.4}]}),false);assert.equal(validPdfInkAnchor({...ink,points:[ink.points[0],ink.points[0]]}),false);
+  await db.change((s,f)=>{addSource(s,f,source,blob);s.annotations.push({id:uid(),sourceId:id,kind:'highlight',anchor:ink,body:'My hand-drawn note',createdAt:a,updatedAt:a},{id:uid(),sourceId:id,kind:'highlight',anchor:{version:2,format:'pdf',page:1,rects:[{left:.1,right:.2,top:.1,bottom:.2}]},textSnippet:'Original text',createdAt:a,updatedAt:a},{id:uid(),sourceId:id,kind:'pageNote',anchor:{version:1,format:'pdf',page:2},body:'Page note',createdAt:a,updatedAt:a});});
+  const state=await db.read(),backup=await readBackup(await exportBackup(db));await fresh.change((s,f)=>mergeBackup(s,f,backup));assert.deepEqual(await fresh.read(),state);
+  const old={schemaVersion:13,exportedAt:a,...structuredClone(state),attachments:[]};assert.throws(()=>validateManifest(old),/Invalid/);
+  const bad={...old,schemaVersion:14};bad.annotations[0].anchor.points[0].x=-1;assert.throws(()=>validateManifest(bad),/Invalid/);
+  await db.change(s=>{s.attachments=[];});const withAttachments=await readBackup(await exportBackup(db));assert.deepEqual(withAttachments.data.attachments,[]);
+  db.close();fresh.close();
+});

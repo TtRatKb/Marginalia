@@ -1,3 +1,4 @@
+import {clamp01,rangeSelection,measureText,nearestCaret,caretRange,MAX_INK_POINTS} from './pdf-geometry.js';
 import {reactionBadge,samePassage} from './reactions.js';
 import {quoteContext,matchesQuote,findQuoteRange} from './epub-anchors.js';
 const epubModule=()=>import('epubjs').then(m=>m.default);
@@ -157,47 +158,42 @@ export async function createEpubReader({blob,host,initial,onPosition,onSelection
     destroy(){alive=false;book.destroy();}
   };
 }
-// Text bounds are relative to the rendered, intrinsically rotated PDF page.
-function pdfSelection(layer, sheet, page) {
-  const sel=window.getSelection();
-  if(!sel||sel.isCollapsed||sel.rangeCount!==1)return;
-  const range=sel.getRangeAt(0);
-  if(!layer.contains(range.startContainer)||!layer.contains(range.endContainer))return;
-  const text=sel.toString().trim();
-  if(!text)return;
-  const bounds=sheet.getBoundingClientRect();
-  if(!bounds.width||!bounds.height)return;
-  const rects=[], walker=document.createTreeWalker(layer,NodeFilter.SHOW_TEXT);
-  const clamp=n=>Math.min(1,Math.max(0,n));
-  for(let n=walker.nextNode();n;n=walker.nextNode()){
-    if(!range.intersectsNode(n))continue;
-    const r=document.createRange();
-    r.setStart(n,range.startContainer===n?range.startOffset:0);
-    r.setEnd(n,range.endContainer===n?range.endOffset:n.length);
-    for(const box of r.getClientRects()){
-      const left=clamp((box.left-bounds.left)/bounds.width),right=clamp((box.right-bounds.left)/bounds.width);
-      const top=clamp((box.top-bounds.top)/bounds.height),bottom=clamp((box.bottom-bounds.top)/bounds.height);
-      if(right>left&&bottom>top)rects.push({left,top,right,bottom});
-      if(rects.length>512)return {tooLong:true};
-    }
-  }
-  if(rects.length)return {anchor:{version:2,format:'pdf',page,rects},text};
-}
 export async function createPdfReader({blob,host,initial,onPosition,onError,onSelection,onTextAvailability,onSelectionCleared,onAnnotation}){
   const pdf=await pdfModule(),doc=await pdfBook(blob);
-  let page=Math.min(initial?.page||1,doc.numPages), zoom=0, alive=true, renderTask, textTask, epoch=0, readyPage=0, items=[],categories=[],lastWidth=host.getBoundingClientRect().width;
+  let page=Math.min(initial?.page||1,doc.numPages), zoom=0, alive=true, renderTask, textTask, epoch=0, readyPage=0, items=[],categories=[],lastWidth=host.getBoundingClientRect().width,mode="text",drag=null,pending=null;
   const sheet=document.createElement('div');sheet.className='pdf-sheet';
   const canvas=document.createElement('canvas');canvas.setAttribute('aria-label','PDF page');
   const marks=document.createElement('div');marks.className='pdf-marks';marks.setAttribute('aria-hidden','true');
   const layer=document.createElement('div');layer.className='pdf-text-layer';
   const reactionLayer=document.createElement('div');reactionLayer.className='pdf-reactions';
-  sheet.append(canvas,marks,layer,reactionLayer);host.append(sheet);
+  const preview=document.createElement('div');preview.className='pdf-selection-preview';preview.setAttribute('aria-hidden','true');
+  const svgNS='http://www.w3.org/2000/svg',ink=document.createElementNS(svgNS,'svg'),inkPreview=document.createElementNS(svgNS,'svg');
+  ink.classList.add('pdf-ink');inkPreview.classList.add('pdf-ink','pdf-ink-preview');
+  for(const svg of [ink,inkPreview])svg.setAttribute('aria-hidden','true');
+  sheet.append(canvas,marks,ink,layer,preview,inkPreview,reactionLayer);host.append(sheet);
+  function paintInk(svg,anchor,color,id){
+    const w=sheet.clientWidth,h=sheet.clientHeight;if(!w||!h)return;
+    svg.setAttribute('viewBox',`0 0 ${w} ${h}`);
+    const path=document.createElementNS(svgNS,'path');
+    path.setAttribute('d',anchor.points.map((p,i)=>(i?'L':'M')+(p.x*w)+' '+(p.y*h)).join(' '));
+    path.setAttribute('fill','none');path.setAttribute('stroke',color);path.setAttribute('stroke-width',anchor.width*w);
+    path.setAttribute('stroke-linecap','round');path.setAttribute('stroke-linejoin','round');if(id)path.dataset.annotationId=id;
+    svg.append(path);
+  }
+  function paintPreview(anchor){
+    preview.replaceChildren();inkPreview.replaceChildren();
+    if(anchor?.page!==readyPage)return;
+    if(anchor.version===3){paintInk(inkPreview,anchor,'#b17fce');return;}
+    for(const r of anchor.rects||[]){const el=document.createElement('div');el.className='pdf-pending-mark';
+      Object.assign(el.style,{left:r.left*100+'%',top:r.top*100+'%',width:(r.right-r.left)*100+'%',height:(r.bottom-r.top)*100+'%'});preview.append(el);}
+  }
   function paint(){
-    marks.replaceChildren();reactionLayer.replaceChildren();const groups=[];
+    marks.replaceChildren();ink.replaceChildren();reactionLayer.replaceChildren();const groups=[];
     for(const a of items){
-      if(a.anchor.version!==2||a.anchor.page!==readyPage)continue;
+      if(![2,3].includes(a.anchor.version)||a.anchor.page!==readyPage)continue;
       if(a.kind==='reaction'){const group=groups.find(g=>samePassage(g[0].anchor,a.anchor));if(group)group.push(a);else groups.push([a]);continue;}
       const color=a.kind==='tab'?categories.find(c=>c.id===a.categoryId)?.color||'#b96a82':a.kind==='comment'?'#ad8bc6':'#dfb758';
+      if(a.anchor.version===3){paintInk(ink,a.anchor,color,a.id);continue;}
       for(const r of a.anchor.rects){
         const mark=document.createElement('div');mark.className='pdf-mark';mark.dataset.annotationId=a.id;
         Object.assign(mark.style,{left:r.left*100+'%',top:r.top*100+'%',width:(r.right-r.left)*100+'%',height:(r.bottom-r.top)*100+'%',backgroundColor:color});
@@ -212,23 +208,71 @@ export async function createPdfReader({blob,host,initial,onPosition,onError,onSe
       button.addEventListener('click',()=>onAnnotation?.('reaction'));reactionLayer.append(button);
     }
   }
-  function clearSelection(){
+  function clearNative(){
     const sel=window.getSelection();
     if(sel?.anchorNode&&layer.contains(sel.anchorNode))sel.removeAllRanges();
   }
+  function clearSelection(){
+    pending=null;drag=null;clearNative();paintPreview(null);
+  }
+  function commit(chosen){
+    if(chosen?.tooLong){clearSelection();onSelectionCleared?.();onError(Error('Select a shorter passage (up to 512 text fragments).'));return;}
+    if(!chosen){clearSelection();onSelectionCleared?.();return;}
+    pending=chosen;paintPreview(chosen.anchor);onSelection(chosen.anchor,chosen.text);
+  }
   function capture(){
-    if(!alive||!readyPage)return;
-    const chosen=pdfSelection(layer,sheet,readyPage);
-    if(chosen?.tooLong){onSelectionCleared?.();onError(Error('Select a shorter passage (up to 512 text fragments).'));return;}
-    if(chosen)onSelection(chosen.anchor,chosen.text);
+    if(!alive||!readyPage||drag||mode==='ink')return;
+    const sel=window.getSelection();
+    if(!sel||sel.isCollapsed||sel.rangeCount!==1)return;
+    const chosen=rangeSelection(sel.getRangeAt(0),layer,sheet,readyPage);
+    if(chosen)commit(chosen);
   }
   document.addEventListener('selectionchange',capture);
-  sheet.addEventListener('pointerup',capture);sheet.addEventListener('keyup',capture);
-  // A new click in the page dismisses the previous selection; clicking the toolbar does not.
-  sheet.addEventListener('click',()=>{if(window.getSelection()?.isCollapsed)onSelectionCleared?.();});
+  sheet.addEventListener('keyup',capture);
+  const point=e=>{const b=sheet.getBoundingClientRect();return {x:clamp01((e.clientX-b.left)/b.width),y:clamp01((e.clientY-b.top)/b.height)};};
+  const inkAnchor=points=>({version:3,format:'pdf',page:readyPage,width:.018,points});
+  function extendInk(e){
+    const p=point(e),last=drag.points.at(-1),b=sheet.getBoundingClientRect();
+    if(Math.hypot((p.x-last.x)*b.width,(p.y-last.y)*b.height)<1)return;
+    if(drag.points.length<MAX_INK_POINTS)drag.points.push(p);
+    else drag.points[drag.points.length-1]=p;
+  }
+  sheet.addEventListener('pointerdown',e=>{
+    if(!readyPage||e.button!==0||!e.isPrimary||e.target.closest('.pdf-reactions button'))return;
+    if(mode==='text'&&e.pointerType!=='mouse'){pending=null;paintPreview(null);onSelectionCleared?.();return;}
+    clearSelection();onSelectionCleared?.();
+    if(mode==='ink')drag={id:e.pointerId,points:[point(e)]};
+    else {
+      const entries=measureText(layer,sheet),start=nearestCaret(entries,sheet,e.clientX,e.clientY,12);
+      if(!start)return;
+      drag={id:e.pointerId,entries,start};
+    }
+    e.preventDefault();sheet.setPointerCapture(e.pointerId);
+  });
+  function dragSelection(e){
+    if(!drag||drag.id!==e.pointerId)return;
+    if(drag.points){extendInk(e);return drag.points.length>=2?{anchor:inkAnchor([...drag.points]),text:''}:null;}
+    const end=nearestCaret(drag.entries,sheet,e.clientX,e.clientY);
+    return end&&rangeSelection(caretRange(drag.start,end),layer,sheet,readyPage);
+  }
+  sheet.addEventListener('pointermove',e=>{
+    if(!drag||drag.id!==e.pointerId)return;
+    e.preventDefault();const chosen=dragSelection(e);paintPreview(chosen?.anchor);
+  });
+  sheet.addEventListener('pointerup',e=>{
+    if(!drag||drag.id!==e.pointerId){capture();return;}
+    e.preventDefault();const chosen=dragSelection(e);drag=null;
+    if(sheet.hasPointerCapture(e.pointerId))sheet.releasePointerCapture(e.pointerId);
+    commit(chosen);
+  });
+  function cancelDrag(e){if(drag?.id===e.pointerId){clearSelection();onSelectionCleared?.();}}
+  sheet.addEventListener('pointercancel',cancelDrag);sheet.addEventListener('lostpointercapture',cancelDrag);
+  function setMode(value){
+    mode=value==='ink'?'ink':'text';sheet.classList.toggle('ink-mode',mode==='ink');clearSelection();onSelectionCleared?.();
+  }
   async function render(preserveSelection=false){
     const token=++epoch,requestedPage=page;
-    readyPage=0;delete sheet.dataset.readyPage;clearSelection();if(!preserveSelection)onSelectionCleared?.();textTask?.cancel();layer.replaceChildren();marks.replaceChildren();reactionLayer.replaceChildren();
+    readyPage=0;delete sheet.dataset.readyPage;drag=null;clearNative();if(!preserveSelection){pending=null;onSelectionCleared?.();}paintPreview(null);textTask?.cancel();layer.replaceChildren();marks.replaceChildren();ink.replaceChildren();reactionLayer.replaceChildren();
     if(renderTask){renderTask.cancel();try{await renderTask.promise;}catch{}}
     const p=await doc.getPage(requestedPage);if(!alive||token!==epoch)return;
     const base=p.getViewport({scale:1});
@@ -249,7 +293,7 @@ export async function createPdfReader({blob,host,initial,onPosition,onError,onSe
       textTask=task;await task.render();hasText=task.textContentItemsStr.some(t=>t.trim());
     }catch(e){if(alive&&token===epoch)layer.replaceChildren();}
     if(!alive||token!==epoch)return;
-    readyPage=requestedPage;sheet.dataset.readyPage=String(readyPage);paint();onTextAvailability?.(hasText);
+    readyPage=requestedPage;sheet.dataset.readyPage=String(readyPage);paint();paintPreview(pending?.anchor);onTextAvailability?.(hasText);
     onPosition({version:1,format:'pdf',page:requestedPage},Math.round(requestedPage/doc.numPages*100),requestedPage===1,requestedPage===doc.numPages,doc.numPages);
   }
   const resize=new ResizeObserver(()=>{const width=host.getBoundingClientRect().width;if(width===lastWidth)return;lastWidth=width;if(!zoom&&alive)render(true).catch(onError);});
@@ -258,11 +302,11 @@ export async function createPdfReader({blob,host,initial,onPosition,onError,onSe
   async function jump(anchor){
     page=Math.min(doc.numPages,Math.max(1,anchor.page));host.scrollTop=0;host.scrollLeft=0;
     await render();
-    if(readyPage===anchor.page&&anchor.version===2){
-      const r=anchor.rects[0],box=sheet.getBoundingClientRect(),outer=host.getBoundingClientRect();
+    if(readyPage===anchor.page&&[2,3].includes(anchor.version)){
+      const r=anchor.version===2?anchor.rects[0]:{left:anchor.points[0].x,top:anchor.points[0].y},box=sheet.getBoundingClientRect(),outer=host.getBoundingClientRect();
       host.scrollTop+=box.top-outer.top+r.top*box.height-host.clientHeight/3;
       host.scrollLeft+=box.left-outer.left+r.left*box.width-host.clientWidth/3;
     }
   }
-  return {pages:doc.numPages,prev:()=>jump({page:page-1}),next:()=>jump({page:page+1}),jump,zoom:value=>{zoom=value;return render();},clearSelection,annotations(a,c){items=a;categories=c;paint();},destroy};
+  return {pages:doc.numPages,setMode,prev:()=>jump({page:page-1}),next:()=>jump({page:page+1}),jump,zoom:value=>{zoom=value;return render();},clearSelection,annotations(a,c){items=a;categories=c;paint();},destroy};
 }
