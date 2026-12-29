@@ -154,3 +154,35 @@ test('Reading Memories scopes reads, recognises favourite tabs, and round-trips 
   const oldSchema={schemaVersion:5,exportedAt:timestamp,...state};assert.throws(()=>validateManifest(oldSchema),/Invalid/);
   db.close();fresh.close();
 });
+
+test('Theory Tracker keeps evidence linked to the same read, protects references and restores without copying annotations',async()=>{
+  const {ensureReadingSession,startReread}=await import('../src/store.js');
+  const {saveTheory,removeTheory,removeAnnotation,theoriesFor}=await import('../src/theories.js');
+  const db=await openStore(uid()),blob=new Blob([makePdf()]),id=uid(),timestamp=now(),anchor={version:1,format:'pdf',page:1};
+  const source={id,kind:'pdf',title:'Mystery',filename:'mystery.pdf',fileFingerprint:await fingerprint(blob),createdAt:timestamp,updatedAt:timestamp};
+  const annotation={id:uid(),sourceId:id,kind:'pageNote',anchor,body:'A clue',createdAt:timestamp,updatedAt:timestamp};
+  let theoryId=uid(),read1,read2;
+  await db.change((s,f)=>{
+    addSource(s,f,source,blob);read1=ensureReadingSession(s,id).id;s.annotations.push({...annotation,sessionId:read1});
+    saveTheory(s,{id:theoryId,sourceId:id,sessionId:read1,title:'Hidden key',claim:'The key is hidden nearby.',status:'open',resolution:'',evidence:[{annotationId:annotation.id,stance:'supports',note:'The door was locked.'}]},timestamp);
+    read2=startReread(s,id).id;
+  });
+  const first=await db.read();
+  assert.equal(theoriesFor(first,id,read2).length,0);
+  assert.equal(theoriesFor(first,id,read1).length,1);
+  await assert.rejects(db.change(s=>removeAnnotation(s,annotation.id)),/linked to a theory/);
+  assert.deepEqual(await db.read(),first);
+  await assert.rejects(db.change(s=>saveTheory(s,{...first.theories[0],id:uid(),sessionId:read2},timestamp)),/valid evidence/);
+  await db.change(s=>saveTheory(s,{...s.theories[0],status:'confirmed',resolution:'The key was under the mat.'},timestamp));
+  const state=await db.read();assert.equal(state.theories[0].resolvedAt,timestamp);assert.equal(state.annotations.length,1);
+  const backup=await readBackup(await exportBackup(db)),fresh=await openStore(uid());
+  await fresh.change((s,f)=>mergeBackup(s,f,backup));assert.deepEqual(await fresh.read(),state);
+  const invalid={schemaVersion:7,exportedAt:timestamp,...structuredClone(state)};invalid.theories[0].evidence[0].annotationId='unknown';
+  assert.throws(()=>validateManifest(invalid),/Invalid/);
+  const wrongRead={schemaVersion:7,exportedAt:timestamp,...structuredClone(state)};wrongRead.theories[0].sessionId=read2;
+  assert.throws(()=>validateManifest(wrongRead),/Invalid/);
+  await fresh.change(s=>removeTheory(s,theoryId));assert.equal((await fresh.read()).annotations.length,1);
+  await fresh.change(s=>removeAnnotation(s,annotation.id));assert.equal((await fresh.read()).annotations.length,0);
+  await db.change((s,f)=>removeSource(s,f,id));assert.equal((await db.read()).theories.length,0);
+  db.close();fresh.close();
+});

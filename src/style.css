@@ -94,3 +94,27 @@ dialog{max-width:min(620px,calc(100vw - 24px));width:100%;max-height:85dvh;overf
 .memory-empty{grid-column:1/-1;text-align:center;padding:24px;color:var(--muted);border:1px dashed #dccac1;border-radius:12px}.memory-empty h4{margin:0 0 8px;color:#594b48}
 .memory-library-link{display:block;text-align:left;margin-top:9px;font-size:.8rem}
 @media(max-width:600px){.memory-dialog{padding:14px}.memory-hero{padding:12px;gap:12px}.memory-cover{width:76px;flex-basis:76px}.memory-hero h3{font-size:1.2rem}.memory-stats{gap:4px 10px}.memory-stats strong{font-size:1rem}.memory-gallery{grid-template-columns:1fr}.memory-card{padding:13px}.memory-gallery-card blockquote{font-size:1.02rem}}
+/* Theory Tracker: private, read-scoped predictions and evidence. */
+.theory-dialog{max-width:min(760px,calc(100vw - 24px));max-height:92dvh;background:#fbf6f0}
+.theory-book-head{display:flex;align-items:center;gap:14px;background:#efe2e1;border:1px solid #dfcecb;border-radius:12px;padding:13px}
+.theory-cover{width:62px;flex:none}.theory-cover .book-cover{width:100%;height:auto;min-height:0;aspect-ratio:2/3}.theory-cover .book-cover strong,.theory-cover .book-cover small,.theory-cover .cover-type{display:none}
+.theory-book-head h3{margin:0 0 5px;font:1.35rem/1.2 var(--serif);overflow-wrap:anywhere}.theory-book-head p{margin:0;font-size:.81rem}
+.theory-toolbar{display:flex;align-items:end;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:12px 0}.theory-toolbar label{margin:0;min-width:145px}.theory-toolbar .primary{margin-bottom:0}
+.theory-session-select{max-width:290px}.theory-session-select small{font-size:.72rem}
+.theory-list{display:grid;gap:12px}.theory-card{border:1px solid #e3d6ce;background:#fffcf8;border-radius:12px;padding:15px;display:grid;gap:10px}
+.theory-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.theory-card h4{margin:0;font:1.2rem/1.2 var(--serif);overflow-wrap:anywhere}
+.theory-status,.theory-stance{border-radius:20px;padding:4px 8px;font-size:.74rem;white-space:nowrap;background:#eee3e1;color:#76545f}
+.status-confirmed,.stance-supports{background:#e2eee2;color:#42634a}.status-disproved,.stance-contradicts{background:#f5e1e3;color:#974d58}.status-inconclusive,.stance-neutral{background:#f1e8d8;color:#795f33}
+.theory-card p,.theory-evidence p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;color:#594b48}
+.theory-resolution{background:#f3eae2;border-radius:8px;padding:10px;display:grid;gap:6px}.theory-resolution strong{font-size:.8rem;color:#76545f}.theory-resolution small{font-size:.75rem;color:var(--muted)}
+.theory-evidence-list summary{cursor:pointer;font-size:.83rem;font-weight:650;color:#76545f;margin:6px 0}.theory-evidence{display:grid;gap:7px;min-width:0;border-left:3px solid #c9a0a9;padding:9px 10px;background:#f8f2ed;margin:8px 0}
+.theory-evidence-head{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.theory-evidence-head small{font-size:.73rem;color:var(--muted)}.theory-evidence blockquote{margin:0;max-height:none;overflow-wrap:anywhere;background:transparent;padding:0;border:0}
+.theory-evidence .theory-evidence-note{font-size:.82rem;color:#76545f}.theory-evidence .link{justify-self:start}
+.theory-card-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.theory-card-actions button{font-size:.8rem;padding:7px 10px}
+.theory-pending{padding:10px;border:1px solid #d5b9c3;border-radius:10px;background:#f8e9ed;margin:8px 0}.theory-pending p{margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.theory-empty{text-align:center;border:1px dashed #dccac1;border-radius:12px;padding:24px}.theory-empty h4{margin:0 0 8px}
+.theory-picker{border:1px solid #e3d6ce;padding:10px;border-radius:8px;margin:12px 0;min-width:0;max-height:350px;overflow:auto}.theory-picker legend{font-size:.84rem;color:#76545f}
+.theory-choice{border-bottom:1px solid #e3d6ce;padding:9px 0}.theory-choice:last-child{border-bottom:0}
+.theory-choice .theory-check{display:flex;align-items:flex-start;gap:8px;margin:0}.theory-check input{flex:none;accent-color:#a34a6c;margin-top:3px}.theory-check span{display:grid;gap:3px;min-width:0}.theory-check small{font-size:.8rem;overflow-wrap:anywhere;white-space:pre-wrap}
+.theory-evidence-fields{display:grid;grid-template-columns:145px minmax(0,1fr);gap:10px;margin-left:20px}.theory-evidence-fields label{margin:6px 0}.theory-evidence-fields input,.theory-evidence-fields select{width:100%;min-width:0}
+@media(max-width:600px){.theory-dialog{padding:14px}.theory-evidence-fields{grid-template-columns:1fr;gap:0}.theory-card{padding:12px}}
