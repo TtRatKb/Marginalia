@@ -1,3 +1,4 @@
+import {showConnections} from './connection-workspace.js';
 import {showThoughts} from './thought-workspace.js';
 import {mountDocuments} from './document-workspace.js';
 import {theoryStatuses,evidenceStances,theoryStatusLabel,evidenceStanceLabel,theoriesFor,evidenceFor,saveTheory,removeTheory,removeAnnotation} from './theories.js';
@@ -133,7 +134,7 @@ async function deleteStudioItem(kind,id){
   });if(source)renderAnnotations();studio(kind==='design'?'designs':'sets');
 }
 function backupDialog(){
-  dialog('Your data, yours to keep',`<p>Download a ZIP containing your books, reading sessions, positions, annotations, tabs, categories and Second Brain documents and thoughts including version history. Store it somewhere safe.</p><p>Restoring adds books without overwriting existing data. Duplicate books or conflicting categories cause the entire restore to stop. Use an empty library to restore a complete backup.</p><div class="dialog-actions"><button data-action="restore" class="quiet">Restore ZIP</button><button data-action="export" class="primary">Export full backup</button></div>`);
+  dialog('Your data, yours to keep',`<p>Download a ZIP containing your books, reading sessions, positions, annotations, tabs, categories and Second Brain documents, thoughts, topics and connections including version history. Store it somewhere safe.</p><p>Restoring adds books without overwriting existing data. Duplicate books or conflicting categories cause the entire restore to stop. Use an empty library to restore a complete backup.</p><div class="dialog-actions"><button data-action="restore" class="quiet">Restore ZIP</button><button data-action="export" class="primary">Export full backup</button></div>`);
 }
 async function restore(file){
   await task(async()=>{const backup=await readBackup(file);await change((st,files)=>mergeBackup(st,files,backup));library();message('Backup restored: '+backup.data.sources.length+' books, '+backup.data.annotations.length+' annotations'+(backup.data.documents?.length?', '+backup.data.documents.length+' documents':'')+'.');},'Validating backup and restoring…');
@@ -341,20 +342,27 @@ function annotate(existing,forcePage=false){
     });d.close();clearSelection();renderAnnotations();message('Annotation saved.');}catch(e){error(e);}
   };
 }
+function networkDialog(entity,onChanged,onNavigate){
+  showConnections({getState:()=>state,change,now,error,message,dialog,onChanged,openEntity:async e=>{
+    if(e.kind==='thought')thoughtDialog({thoughtId:e.id},onChanged,onNavigate);
+    if(e.kind==='document'&&(!onNavigate||onNavigate()))await openDocuments(e.id);
+  }},entity);
+}
 function thoughtDialog(options={},onChanged,onNavigate){
-  showThoughts({getState:()=>state,change,now,error,message,dialog,onChanged,jump:async ref=>{
+  showThoughts({getState:()=>state,change,now,error,message,dialog,onChanged,openConnections:id=>networkDialog({kind:"thought",id},onChanged,onNavigate),jump:async ref=>{
     if(onNavigate&&!onNavigate())return;
     const a=state.annotations.find(a=>a.id===ref.annotationId);
     if(!reader||source?.id!==ref.sourceId||(a?.sessionId&&activeSession(state,ref.sourceId)?.id!==a.sessionId))await openBook(ref.sourceId,a?.sessionId);
     if(a&&reader&&source?.id===ref.sourceId)await runReader(()=>reader.jump(a.anchor,a.textSnippet));
   }},options);
 }
-async function openDocuments(){
+async function openDocuments(initialDocId){
   if(busy)return;
+  ++epoch;reader?.destroy();reader=null;source=null;selection=null;position=null;
   await writeQueue;
-  shell(`<div id="documentWorkspace"><header class="topbar"><button class="brand doc-brand" data-doc="exit">${brand()}</button><div class="top-actions"><button class="quiet" data-doc="thoughts">Thoughts</button><button class="quiet" data-doc="exit">← Library</button></div></header><main class="doc-workspace"><aside class="doc-sidebar"><div class="doc-sidebar-head"><h1>Second Brain</h1><button class="primary" data-doc="new">＋ New document</button></div><label class="sr-only" for="documentSearch">Search documents</label><input type="search" id="documentSearch" placeholder="Search documents…"><div id="documentList"></div></aside><section id="documentEditor" class="doc-editor" aria-label="Document editor"></section></main></div>`);
+  shell(`<div id="documentWorkspace"><header class="topbar"><button class="brand doc-brand" data-doc="exit">${brand()}</button><div class="top-actions"><button class="quiet" data-doc="thoughts">Thoughts</button><button class="quiet" data-doc="connections">Topics &amp; Connections</button><button class="quiet" data-doc="exit">← Library</button></div></header><main class="doc-workspace"><aside class="doc-sidebar"><div class="doc-sidebar-head"><h1>Second Brain</h1><button class="primary" data-doc="new">＋ New document</button></div><label class="sr-only" for="documentSearch">Search documents</label><input type="search" id="documentSearch" placeholder="Search documents…"><div id="documentList"></div></aside><section id="documentEditor" class="doc-editor" aria-label="Document editor"></section></main></div>`);
   const workspace=$('#documentWorkspace');
-  mountDocuments(workspace,{getState:()=>state,change,now,error,message,onExit:library,openThoughts:(id,refresh,guard)=>thoughtDialog({thoughtId:id},refresh,guard)});
+  mountDocuments(workspace,{getState:()=>state,change,now,error,message,onExit:library,initialDocId,openThoughts:(id,refresh,guard)=>thoughtDialog({thoughtId:id},refresh,guard),openConnections:(entity,refresh,guard)=>networkDialog(entity,refresh,guard)});
 }
 async function home(){if(busy)return;++epoch;reader?.destroy();reader=null;await writeQueue;library();}
 app.addEventListener('click',async e=>{

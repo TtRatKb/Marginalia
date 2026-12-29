@@ -1,3 +1,4 @@
+import {validNetwork} from './connections.js';
 import {validThought} from './thoughts.js';
 import {validDocument} from './documents.js';
 import {validTheory} from './theories.js';
@@ -151,8 +152,8 @@ function validAnnotation(a,kind,schema){
 }
 function unique(items,key){return items.every(x=>x&&isId(x[key]))&&new Set(items.map(x=>x[key])).size===items.length;}
 export function validateManifest(m) {
-  const fail=()=>{throw Error('Invalid or unsupported backup (expected schema version 1–9).');};
-  if(!m||![1,2,3,4,5,6,7,8,9].includes(m.schemaVersion)||!isDate(m.exportedAt)||!['sources','progress','tabCategories','annotations'].every(k=>Array.isArray(m[k])))fail();
+  const fail=()=>{throw Error('Invalid or unsupported backup (expected schema version 1–10).');};
+  if(!m||![1,2,3,4,5,6,7,8,9,10].includes(m.schemaVersion)||!isDate(m.exportedAt)||!['sources','progress','tabCategories','annotations'].every(k=>Array.isArray(m[k])))fail();
   if(!unique(m.sources,'id')||!unique(m.progress,'sourceId')||!unique(m.tabCategories,'id')||!unique(m.annotations,'id'))fail();
   const sources=new Map(m.sources.map(s=>[s.id,s])), cats=new Set(m.tabCategories.map(c=>c.id));
   const studio=m.schemaVersion===3||(m.schemaVersion>=4&&(m.tabDesigns!==undefined||m.tabSets!==undefined));
@@ -190,17 +191,20 @@ export function validateManifest(m) {
   const theoryData=m.schemaVersion===7||(m.schemaVersion>=8&&m.theories!==undefined);
   if(theoryData&&(!Array.isArray(m.theories)||!unique(m.theories,'id')||m.theories.some(t=>!validTheory(t,m))))fail();
   if(!theoryData&&m.theories!==undefined)fail();
-  const thoughtData=m.schemaVersion===9;
+  const thoughtData=m.schemaVersion===9||(m.schemaVersion>=10&&m.thoughts!==undefined);
   if(thoughtData&&(!Array.isArray(m.thoughts)||!unique(m.thoughts,'id')||m.thoughts.some(t=>!validThought(t,m))))fail();
   if(!thoughtData&&m.thoughts!==undefined)fail();
   const documentData=m.schemaVersion===8||(m.schemaVersion>=9&&m.documents!==undefined);
   if(documentData&&(!Array.isArray(m.documents)||!unique(m.documents,'id')||m.documents.some(d=>!validDocument(d,m))))fail();
   if(!documentData&&m.documents!==undefined)fail();
-  return Object.fromEntries(['sources','progress','tabCategories','annotations',...(studio?['tabDesigns','tabSets']:[]),...(sessionData?['readingSessions']:[]),...(theoryData?['theories']:[]),...(documentData?['documents']:[]),...(thoughtData?['thoughts']:[])].map(k=>[k,m[k]]));
+  const networkData=m.schemaVersion===10;
+  if(networkData&&!validNetwork(m))fail();
+  if(!networkData&&(m.topics!==undefined||m.connections!==undefined))fail();
+  return Object.fromEntries(['sources','progress','tabCategories','annotations',...(studio?['tabDesigns','tabSets']:[]),...(sessionData?['readingSessions']:[]),...(theoryData?['theories']:[]),...(documentData?['documents']:[]),...(thoughtData?['thoughts']:[]),...(networkData?['topics','connections']:[])].map(k=>[k,m[k]]));
 }
 export async function exportBackup(store) {
   const {state,files}=await store.snapshot();
-  const manifest={schemaVersion:state.thoughts?9:state.documents?8:state.theories?7:state.annotations.some(a=>a.favourite!==undefined)?6:state.readingSessions?5:state.annotations.some(a=>a.kind==='reaction')?4:state.tabDesigns||state.tabSets?3:2,exportedAt:now(),...state};
+  const manifest={schemaVersion:state.topics||state.connections?10:state.thoughts?9:state.documents?8:state.theories?7:state.annotations.some(a=>a.favourite!==undefined)?6:state.readingSessions?5:state.annotations.some(a=>a.kind==='reaction')?4:state.tabDesigns||state.tabSets?3:2,exportedAt:now(),...state};
   validateManifest(manifest);
   const zip=new JSZip();zip.file('manifest.json',JSON.stringify(manifest,null,2));
   for(const s of state.sources){const blob=files.get(s.id);if(!blob)throw Error('Missing local book: '+s.title);zip.file('books/'+s.id,await blob.arrayBuffer());}
@@ -224,6 +228,8 @@ export async function readBackup(blob) {
 export function mergeBackup(state,files,backup) {
   const {data,files:incoming}=backup;
   if(data.sources.some(s=>state.sources.some(old=>old.id===s.id||old.fileFingerprint===s.fileFingerprint)))throw Error('Backup contains a book already in this library. Nothing was restored.');
+  if(data.topics?.some(t=>state.topics?.some(old=>old.id===t.id||old.title.trim().toLocaleLowerCase()===t.title.trim().toLocaleLowerCase())))throw Error('Topic conflict. Nothing was restored.');
+  if(data.connections?.some(c=>state.connections?.some(old=>old.id===c.id)))throw Error('Connection ID conflict. Nothing was restored.');
   if(data.thoughts?.some(t=>state.thoughts?.some(old=>old.id===t.id)))throw Error('Thought ID conflict. Nothing was restored.');
   if(data.documents?.some(d=>state.documents?.some(old=>old.id===d.id)))throw Error('Document ID conflict. Nothing was restored.');
   if(data.theories?.some(t=>state.theories?.some(old=>old.id===t.id)))throw Error('Theory ID conflict. Nothing was restored.');
@@ -254,4 +260,5 @@ export function mergeBackup(state,files,backup) {
   if(data.theories){state.theories??=[];state.theories.push(...data.theories);}
   if(data.thoughts){state.thoughts??=[];state.thoughts.push(...data.thoughts);}
   if(data.documents){state.documents??=[];state.documents.push(...data.documents);}
+  if(data.topics){state.topics??=[];state.connections??=[];state.topics.push(...data.topics);state.connections.push(...data.connections);}
 }

@@ -243,3 +243,33 @@ test('Thoughts preserve canonical embedded content, revisions, source references
   await db.change(s=>saveThought(s,{...thought,sources:[]},c,b));await db.change((s,f)=>removeSource(s,f,sourceId));assert.equal((await db.read()).thoughts.length,1);
   db.close();fresh.close();
 });
+
+test('Topics, typed connections and derived backlinks preserve IDs, reject invalid relations and round-trip v10',async()=>{
+  const {saveTopic,deleteTopic,addConnection,removeConnection,connectionsFor}=await import('../src/connections.js');
+  const {saveThought,deleteThought}=await import('../src/thoughts.js');
+  const {documentDraft,makeBlock,saveDocument,deleteDocument}=await import('../src/documents.js');
+  const db=await openStore(uid()),fresh=await openStore(uid()),a='2026-01-01T10:00:00Z',b='2026-01-02T10:00:00Z';
+  const thought={id:uid(),title:'Observation',body:'A concept',sources:[]},doc=documentDraft(),topic={id:uid(),title:'Learning',description:'Teaching ideas'};
+  doc.title='Notebook';doc.blocks=[makeBlock('thought',thought.id)];
+  const t={kind:'thought',id:thought.id},d={kind:'document',id:doc.id},p={kind:'topic',id:topic.id};
+  let related,membership;
+  await db.change(s=>{saveThought(s,thought,null,a);saveDocument(s,doc,null,a);saveTopic(s,topic,null,a);related=addConnection(s,{from:t,to:d,type:'related',note:'Same idea'},a);membership=addConnection(s,{from:d,to:p,type:'belongs-to',note:''},a);});
+  let state=await db.read();
+  assert.equal(connectionsFor(state,d).incoming[0].id,related.id);assert.equal(connectionsFor(state,p).incoming[0].id,membership.id);
+  assert.deepEqual(connectionsFor(state,t).embedded,[d]);assert.deepEqual(connectionsFor(state,d).embedded,[t]);
+  await assert.rejects(db.change(s=>addConnection(s,{from:d,to:t,type:'related',note:''},b)),/already exists/);
+  await assert.rejects(db.change(s=>addConnection(s,{from:t,to:t,type:'supports',note:''},b)),/different items/);
+  await assert.rejects(db.change(s=>addConnection(s,{from:p,to:d,type:'belongs-to',note:''},b)),/valid connection/);
+  await assert.rejects(db.change(s=>saveTopic(s,{id:uid(),title:' learning ',description:''},null,b)),/already exists/);
+  await assert.rejects(db.change(s=>deleteTopic(s,topic.id,a)),/connections/);
+  await assert.rejects(db.change(s=>deleteDocument(s,doc.id,a)),/connections/);
+  await db.change(s=>saveTopic(s,{...topic,title:'Learning science'},a,b));
+  state=await db.read();assert.equal(state.connections.find(c=>c.id===membership.id).to.id,topic.id);
+  const backup=await readBackup(await exportBackup(db));await fresh.change((s,f)=>mergeBackup(s,f,backup));assert.deepEqual(await fresh.read(),state);
+  await assert.rejects(fresh.change((s,f)=>mergeBackup(s,f,backup)),/Topic conflict/);assert.deepEqual(await fresh.read(),state);
+  const invalid={schemaVersion:10,exportedAt:a,...structuredClone(state)};invalid.connections[0].to.id='missing';assert.throws(()=>validateManifest(invalid),/Invalid/);
+  const duplicate={schemaVersion:10,exportedAt:a,...structuredClone(state)};duplicate.connections.push({...duplicate.connections[0],id:uid()});assert.throws(()=>validateManifest(duplicate),/Invalid/);
+  await db.change(s=>{removeConnection(s,membership.id);removeConnection(s,related.id);deleteTopic(s,topic.id,b);deleteDocument(s,doc.id,a);deleteThought(s,thought.id,a);});
+  assert.equal((await db.read()).topics.length,0);assert.equal((await db.read()).connections.length,0);
+  db.close();fresh.close();
+});

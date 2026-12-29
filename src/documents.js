@@ -1,3 +1,4 @@
+import {assertUnlinked} from './connections.js';
 import {thoughtText} from './thoughts.js';
 export const blockTypes=[['paragraph','Text'],['heading','Heading'],['bullet','Bullet'],['check','Checklist'],['quote','Quote'],['thought','Thought']];
 const id=v=>typeof v==='string'&&/^[a-zA-Z0-9_-]{1,128}$/.test(v);
@@ -44,5 +45,6 @@ export function findDocuments(state,query=''){
 export function deleteDocument(state,id,expected){
   const d=state.documents?.find(d=>d.id===id);
   if(!d||d.updatedAt!==expected)throw Error('This document changed. Reopen it before deleting.');
+  assertUnlinked(state,{kind:'document',id:id});
   state.documents=state.documents.filter(d=>d.id!==id);
 }

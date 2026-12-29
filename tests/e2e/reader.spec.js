@@ -494,3 +494,31 @@ test('Thoughts link original passages and update embedded documents without copy
   await fresh.getByRole('button',{name:'Second Brain'}).click();await fresh.locator('.doc-list-item').click();await expect(fresh.locator('.doc-thought')).toContainText('Updated canonical thought');
   await fresh.close();
 });
+
+test('Topics and Connections show typed backlinks, embedded thoughts and safe navigation with backup',async({page,browser})=>{
+  await page.goto('./');
+  await page.getByRole('button',{name:'Thoughts',exact:true}).click();
+  await page.getByRole('button',{name:'New thought'}).click();await page.locator('#thoughtForm [name=title]').fill('Shared insight');await page.locator('#thoughtForm [name=body]').fill('An idea');await page.getByRole('button',{name:'Save thought'}).click();
+  await expect(page.getByText('Thought saved.')).toBeVisible();await page.getByRole('button',{name:'Close dialog'}).click();
+  await page.getByRole('button',{name:'Second Brain'}).click();await page.getByRole('button',{name:'New document'}).click();await page.getByRole('textbox',{name:'Document title'}).fill('Study notes');
+  await page.locator('#addBlockType').selectOption('thought');await page.getByRole('button',{name:'Add block'}).click();await page.getByRole('button',{name:'Save document'}).click();
+  await expect(page.locator('#documentStatus')).toContainText('Saved');
+  await page.getByRole('button',{name:'Topics & Connections'}).click();await page.getByRole('button',{name:'New topic'}).click();await page.locator('#topicForm [name=title]').fill('Learning');await page.getByRole('button',{name:'Save topic'}).click();
+  await expect(page.locator('.network-heading')).toContainText('Learning');
+  await page.locator('#networkItem').selectOption({label:'Document · Study notes'});
+  await page.locator('#connectionForm [name=target]').selectOption({label:'Topic · Learning'});await page.locator('#connectionForm [name=type]').selectOption('belongs-to');await page.getByRole('button',{name:'Add connection'}).click();
+  await expect(page.locator('.network-links')).toContainText('Belongs to topic');await expect(page.locator('.network-links')).toContainText('Thought · Shared insight');
+  await page.locator('#connectionForm [name=target]').selectOption({label:'Thought · Shared insight'});await page.locator('#connectionForm [name=type]').selectOption('supports');await page.locator('#connectionForm [name=note]').fill('Evidence');await page.getByRole('button',{name:'Add connection'}).click();
+  await expect(page.locator('.network-links')).toContainText('Evidence');
+  await page.locator('#networkItem').selectOption({label:'Thought · Shared insight'});await expect(page.locator('.network-links')).toContainText('Supports · Incoming');await expect(page.locator('.network-links')).toContainText('Embedded in documents');
+  await page.getByRole('button',{name:'Open item'}).click();await expect(page.locator('#thoughtForm [name=title]')).toHaveValue('Shared insight');
+  await page.locator('#thoughtForm').getByRole('button',{name:'Connections',exact:true}).click();await page.locator('#networkItem').selectOption({label:'Topic · Learning'});await expect(page.locator('.network-links')).toContainText('Document · Study notes');
+  page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'Delete topic'}).click();await expect(page.locator('#dialogNotice')).toContainText('Remove its connections');
+  await page.getByRole('button',{name:'Close dialog'}).click();await page.getByRole('button',{name:'Library'}).click();await page.getByRole('button',{name:'Backup',exact:true}).click();
+  const downloadPromise=page.waitForEvent('download');await page.getByRole('button',{name:'Export full backup'}).click();const download=await downloadPromise;
+  const fresh=await browser.newPage({viewport:{width:390,height:844}});await fresh.goto(page.url());await fresh.locator('#restoreInput').setInputFiles(await download.path());await expect(fresh.getByText(/Backup restored:/)).toBeVisible();
+  await fresh.getByRole('button',{name:'Second Brain'}).click();await fresh.getByRole('button',{name:'Topics & Connections'}).click();await fresh.locator('#networkItem').selectOption({label:'Topic · Learning'});
+  await expect(fresh.locator('.network-links')).toContainText('Document · Study notes');await fresh.getByRole('button',{name:'Document · Study notes'}).click();await fresh.getByRole('button',{name:'Open item'}).click();
+  await expect(fresh.getByRole('textbox',{name:'Document title'})).toHaveValue('Study notes');
+  await fresh.close();
+});
