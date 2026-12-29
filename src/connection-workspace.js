@@ -1,3 +1,4 @@
+import {runAutomaticRules} from './organization-rules.js';
 import {entities,entityRecord,entityKey,parseEntity,entityLabel,relationTypes,relationLabel,connectionsFor,saveTopic,deleteTopic,addConnection,removeConnection,sameEntity} from './connections.js';
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export function showConnections({getState,change,now,error,message,dialog,openEntity,openOrganization,onChanged=()=>{}},initial){
@@ -36,7 +37,7 @@ export function showConnections({getState,change,now,error,message,dialog,openEn
     const leave=()=>!writing&&(!changed()||confirm('Discard unsaved topic changes?'));
     d.querySelector('#topicBack').onclick=()=>{if(leave())draw();};
     const close=d.querySelector('[data-action=close-dialog]');close.removeAttribute('data-action');close.onclick=()=>{if(leave())d.close();};d.oncancel=e=>{if(!leave())e.preventDefault();};
-    f.onsubmit=async e=>{e.preventDefault();const values=new FormData(f);await persist(async()=>{let t;await change(s=>{t=saveTopic(s,{id:old?.id||crypto.randomUUID(),title:values.get('title'),description:values.get('description')},old?.updatedAt??null,now());});selected={kind:'topic',id:t.id};query='';onChanged();draw();message('Topic saved.');});};
+    f.onsubmit=async e=>{e.preventDefault();const values=new FormData(f);await persist(async()=>{let t;await change(s=>{t=saveTopic(s,{id:old?.id||crypto.randomUUID(),title:values.get('title'),description:values.get('description')},old?.updatedAt??null,now());runAutomaticRules(s,[{kind:"topic",id:t.id}],now());});selected={kind:'topic',id:t.id};query='';onChanged();draw();message('Topic saved.');});};
   }
   draw();
 }

@@ -1,3 +1,5 @@
+import {validAttachments,detectAttachment,attachmentKey,attachmentMime,addAttachment,attachmentConflict} from './attachments.js';
+import {validRules,cleanupRules,ruleConflict} from './organization-rules.js';
 import {validOrganization,organizationConflict,clearOrganizationEntity} from './organization.js';
 import {validNetwork} from './connections.js';
 import {validThought} from './thoughts.js';
@@ -37,6 +39,7 @@ export async function openStore(name='marginalia-v1') {
         const meta=t.objectStore('meta'), files=t.objectStore('files');
         const state=(await req(meta.get('state'))) || defaults();
         fn(state,files);
+        cleanupRules(state);
         meta.put(state,'state');
         await finished;
         return state;
@@ -154,8 +157,8 @@ function validAnnotation(a,kind,schema){
 }
 function unique(items,key){return items.every(x=>x&&isId(x[key]))&&new Set(items.map(x=>x[key])).size===items.length;}
 export function validateManifest(m) {
-  const fail=()=>{throw Error('Invalid or unsupported backup (expected schema version 1–11).');};
-  if(!m||![1,2,3,4,5,6,7,8,9,10,11].includes(m.schemaVersion)||!isDate(m.exportedAt)||!['sources','progress','tabCategories','annotations'].every(k=>Array.isArray(m[k])))fail();
+  const fail=()=>{throw Error('Invalid or unsupported backup (expected schema version 1–13).');};
+  if(!m||![1,2,3,4,5,6,7,8,9,10,11,12,13].includes(m.schemaVersion)||!isDate(m.exportedAt)||!['sources','progress','tabCategories','annotations'].every(k=>Array.isArray(m[k])))fail();
   if(!unique(m.sources,'id')||!unique(m.progress,'sourceId')||!unique(m.tabCategories,'id')||!unique(m.annotations,'id'))fail();
   const sources=new Map(m.sources.map(s=>[s.id,s])), cats=new Set(m.tabCategories.map(c=>c.id));
   const studio=m.schemaVersion===3||(m.schemaVersion>=4&&(m.tabDesigns!==undefined||m.tabSets!==undefined));
@@ -193,6 +196,9 @@ export function validateManifest(m) {
   const theoryData=m.schemaVersion===7||(m.schemaVersion>=8&&m.theories!==undefined);
   if(theoryData&&(!Array.isArray(m.theories)||!unique(m.theories,'id')||m.theories.some(t=>!validTheory(t,m))))fail();
   if(!theoryData&&m.theories!==undefined)fail();
+  const attachmentData=m.schemaVersion===13;
+  if(attachmentData&&!validAttachments(m.attachments))fail();
+  if(!attachmentData&&m.attachments!==undefined)fail();
   const thoughtData=m.schemaVersion===9||(m.schemaVersion>=10&&m.thoughts!==undefined);
   if(thoughtData&&(!Array.isArray(m.thoughts)||!unique(m.thoughts,'id')||m.thoughts.some(t=>!validThought(t,m))))fail();
   if(!thoughtData&&m.thoughts!==undefined)fail();
@@ -202,18 +208,22 @@ export function validateManifest(m) {
   const networkData=m.schemaVersion===10||(m.schemaVersion>=11&&(m.topics!==undefined||m.connections!==undefined));
   if(networkData&&!validNetwork(m))fail();
   if(!networkData&&(m.topics!==undefined||m.connections!==undefined))fail();
-  const organizationData=m.schemaVersion===11;
+  const organizationData=m.schemaVersion===11||(m.schemaVersion>=12&&(m.groups!==undefined||m.memberships!==undefined));
   if(organizationData&&!validOrganization(m))fail();
   if(!organizationData&&(m.groups!==undefined||m.memberships!==undefined))fail();
-  return Object.fromEntries(['sources','progress','tabCategories','annotations',...(studio?['tabDesigns','tabSets']:[]),...(sessionData?['readingSessions']:[]),...(theoryData?['theories']:[]),...(documentData?['documents']:[]),...(thoughtData?['thoughts']:[]),...(networkData?['topics','connections']:[]),...(organizationData?['groups','memberships']:[])].map(k=>[k,m[k]]));
+  const ruleData=m.schemaVersion===12||(m.schemaVersion>=13&&(m.rules!==undefined||m.ruleActions!==undefined));
+  if(ruleData&&!validRules(m))fail();
+  if(!ruleData&&(m.rules!==undefined||m.ruleActions!==undefined))fail();
+  return Object.fromEntries(['sources','progress','tabCategories','annotations',...(studio?['tabDesigns','tabSets']:[]),...(sessionData?['readingSessions']:[]),...(theoryData?['theories']:[]),...(documentData?['documents']:[]),...(thoughtData?['thoughts']:[]),...(networkData?['topics','connections']:[]),...(organizationData?['groups','memberships']:[]),...(ruleData?['rules','ruleActions']:[]),...(attachmentData?['attachments']:[])].map(k=>[k,m[k]]));
 }
 export async function exportBackup(store) {
   const {state,files}=await store.snapshot();
-  const manifest={schemaVersion:state.groups||state.memberships?11:state.topics||state.connections?10:state.thoughts?9:state.documents?8:state.theories?7:state.annotations.some(a=>a.favourite!==undefined)?6:state.readingSessions?5:state.annotations.some(a=>a.kind==='reaction')?4:state.tabDesigns||state.tabSets?3:2,exportedAt:now(),...state};
+  const manifest={schemaVersion:state.attachments?13:state.rules||state.ruleActions?12:state.groups||state.memberships?11:state.topics||state.connections?10:state.thoughts?9:state.documents?8:state.theories?7:state.annotations.some(a=>a.favourite!==undefined)?6:state.readingSessions?5:state.annotations.some(a=>a.kind==='reaction')?4:state.tabDesigns||state.tabSets?3:2,exportedAt:now(),...state};
   validateManifest(manifest);
   const zip=new JSZip();zip.file('manifest.json',JSON.stringify(manifest,null,2));
   for(const s of state.sources){const blob=files.get(s.id);if(!blob)throw Error('Missing local book: '+s.title);zip.file('books/'+s.id,await blob.arrayBuffer());}
-  return zip.generateAsync({type:'blob',compression:'STORE'});
+  for(const a of state.attachments||[]){const blob=files.get(attachmentKey(a.id));if(!blob||blob.size!==a.size||await fingerprint(blob)!==a.fileFingerprint)throw Error('Missing or damaged local attachment: '+a.title);zip.file('attachments/'+a.id,await blob.arrayBuffer());}
+  const result=await zip.generateAsync({type:'blob',compression:'STORE'});if(result.size>MAX_BACKUP)throw Error('Backup exceeds 500 MB. Export requires a smaller library.');return result;
 }
 export async function readBackup(blob) {
   if(!blob.size||blob.size>MAX_BACKUP)throw Error('Choose a backup ZIP up to 500 MB.');
@@ -228,11 +238,20 @@ export async function readBackup(blob) {
     if(await detectBook(book,s.filename)!==s.kind||await fingerprint(book)!==s.fileFingerprint)throw Error('Book integrity check failed: '+s.title);
     files.set(s.id,book);
   }
+  for(const a of data.attachments||[]){
+    const entry=zip.file('attachments/'+a.id);if(!entry)throw Error('Missing attachment in backup: '+a.title);
+    const file=new Blob([await entry.async('uint8array')],{type:attachmentMime(a.kind)});
+    total+=file.size;if(total>MAX_BACKUP)throw Error('Backup contents exceed 500 MB.');
+    if(file.size!==a.size||await detectAttachment(file,a.filename)!==a.kind||await fingerprint(file)!==a.fileFingerprint)throw Error('Attachment integrity check failed: '+a.title);
+    files.set(attachmentKey(a.id),file);
+  }
   return {data,files};
 }
 export function mergeBackup(state,files,backup) {
   const {data,files:incoming}=backup;
   if(data.sources.some(s=>state.sources.some(old=>old.id===s.id||old.fileFingerprint===s.fileFingerprint)))throw Error('Backup contains a book already in this library. Nothing was restored.');
+  if(attachmentConflict(state,data))throw Error('Attachment conflict. Nothing was restored.');
+  if(ruleConflict(state,data))throw Error('Organization rule conflict. Nothing was restored.');
   if(organizationConflict(state,data))throw Error('Organization conflict. Nothing was restored.');
   if(data.topics?.some(t=>state.topics?.some(old=>old.id===t.id||old.title.trim().toLocaleLowerCase()===t.title.trim().toLocaleLowerCase())))throw Error('Topic conflict. Nothing was restored.');
   if(data.connections?.some(c=>state.connections?.some(old=>old.id===c.id)))throw Error('Connection ID conflict. Nothing was restored.');
@@ -261,6 +280,7 @@ export function mergeBackup(state,files,backup) {
   if(pristine)state.tabCategories=data.tabCategories;
   else for(const c of data.tabCategories)if(!state.tabCategories.some(x=>x.id===c.id))state.tabCategories.push(c);
   for(const s of data.sources)addSource(state,files,s,incoming.get(s.id));
+  if(data.attachments){state.attachments??=[];for(const a of data.attachments)addAttachment(state,files,a,incoming.get(attachmentKey(a.id)));}
   state.progress.push(...data.progress);state.annotations.push(...data.annotations);
   if(data.readingSessions){state.readingSessions??=[];state.readingSessions.push(...data.readingSessions);}
   if(data.theories){state.theories??=[];state.theories.push(...data.theories);}
@@ -268,4 +288,5 @@ export function mergeBackup(state,files,backup) {
   if(data.documents){state.documents??=[];state.documents.push(...data.documents);}
   if(data.topics){state.topics??=[];state.connections??=[];state.topics.push(...data.topics);state.connections.push(...data.connections);}
   if(data.groups){state.groups??=[];state.memberships??=[];state.groups.push(...data.groups);state.memberships.push(...data.memberships);}
+  if(data.rules){state.rules??=[];state.ruleActions??=[];state.rules.push(...data.rules);state.ruleActions.push(...data.ruleActions);}
 }
