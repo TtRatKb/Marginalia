@@ -157,3 +157,16 @@ dialog{max-width:min(620px,calc(100vw - 24px));width:100%;max-height:85dvh;overf
 #attachmentForm{display:grid;gap:.8rem}
 .type-attachment .doc-thought small{display:block;overflow-wrap:anywhere}
 @media(max-width:600px){.topbar:not(.reader-top) .top-actions{flex-wrap:wrap}.attachment-import{justify-content:center}}
+
+/* PDF selection is painted from measured glyph bounds without changing reader layout. */
+.reading-main:has(.reader-stage.pdf) .selection-bar{position:absolute;bottom:100%;left:0;right:0;z-index:4}
+.pdf-text-content > :not(.markedContent),.pdf-text-content .markedContent span:not(.markedContent){z-index:1}
+.pdf-text-content ::selection,.pdf-text-content br::selection{background:transparent}
+.pdf-selection-preview,.pdf-ink{position:absolute;inset:0;pointer-events:none;width:100%;height:100%;overflow:hidden}
+.pdf-ink{z-index:1;opacity:.38;mix-blend-mode:multiply}
+.pdf-selection-preview,.pdf-ink-preview{z-index:3;opacity:1;mix-blend-mode:multiply}
+.pdf-ink-preview{opacity:.42}
+.pdf-pending-mark{position:absolute;background:rgba(127,90,183,.32);border-radius:1px}
+.pdf-sheet.ink-mode,.pdf-sheet.ink-mode .pdf-text-content :is(span,br){cursor:crosshair;touch-action:none;user-select:none;-webkit-user-select:none}
+.pdf-sheet.ink-mode .pdf-text-layer{touch-action:none;user-select:none;-webkit-user-select:none}
+.pdf-mode[aria-pressed=true]{background:#e9d8db;color:#63394c;border-color:#caa1b3}

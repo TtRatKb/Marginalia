@@ -598,3 +598,46 @@ test('Local attachments link to documents and thoughts and survive an original-f
   await fresh.getByRole('button',{name:'Search all'}).click();await fresh.locator('#globalSearchQuery').fill('Unique diagram');await expect(fresh.locator('.search-results')).toContainText('Handwritten sketch');await expect(fresh.locator('.search-results')).toContainText('Thought about sketch');
   await fresh.locator('#globalSearchKind').selectOption('attachment');await fresh.locator('[data-search-result]').click();await expect(fresh.locator('#attachmentPreview')).toBeVisible();await expect(fresh.locator('#attachmentForm')).toContainText('1 documents (including history) and 1 thoughts');await fresh.close();
 });
+
+test('Real PDF mouse drags select exact words, one line and multiple lines without shifting the page',async({page})=>{
+  await page.goto('/');
+  await page.locator('#bookInput').setInputFiles({name:'multi.pdf',mimeType:'application/pdf',buffer:Buffer.from(makePdf({multiline:true}))});
+  await page.getByRole('button',{name:'Read multi'}).click();await expect(page.locator('.pdf-sheet')).toHaveAttribute('data-ready-page','1');
+  const first=page.locator('.pdf-text-content span').filter({hasText:'Alpha beta gamma delta'}),second=page.locator('.pdf-text-content span').filter({hasText:'Second line has several words'});
+  const caret=async(locator,offset)=>locator.evaluate((el,offset)=>{const r=document.createRange();r.setStart(el.firstChild,offset);r.collapse(true);const b=r.getBoundingClientRect();return {x:(b.left+b.right)/2,y:(b.top+b.bottom)/2};},offset);
+  const drag=async(a,b)=>{await page.mouse.move(a.x,a.y);await page.mouse.down();await page.mouse.move(b.x,b.y,{steps:10});await page.mouse.up();};
+  const before=await page.locator('.pdf-sheet').boundingBox();
+  await drag(await caret(first,6),await caret(first,10));
+  await expect(page.locator('#selectionText')).toHaveText('beta');await expect(page.locator('.pdf-pending-mark')).toHaveCount(1);
+  expect(await page.locator('.pdf-sheet').boundingBox()).toEqual(before);
+  await page.getByRole('button',{name:'Annotate selection'}).click();await page.getByRole('button',{name:'Save annotation'}).click();await expect(page.locator('.pdf-mark')).toHaveCount(1);
+  const width=await page.locator('.pdf-mark').evaluate(e=>e.getBoundingClientRect().width);
+  expect(width).toBeLessThan((await first.boundingBox()).width/2);
+  await drag(await caret(first,22),await caret(first,0));await expect(page.locator('#selectionText')).toHaveText('Alpha beta gamma delta');await expect(page.locator('.pdf-pending-mark')).toHaveCount(1);
+  await page.getByRole('button',{name:'Clear selection'}).click();await expect(page.locator('.pdf-pending-mark')).toHaveCount(0);
+  await drag(await caret(first,11),await caret(second,11));await expect(page.locator('#selectionText')).toContainText('gamma delta');await expect(page.locator('#selectionText')).toContainText('Second line');await expect(page.locator('#selectionText')).not.toContainText('Third');
+  await expect(page.locator('.pdf-pending-mark')).toHaveCount(2);
+  await page.getByRole('button',{name:'Annotate selection'}).click();await page.locator('[name=kind]').selectOption('comment');await page.locator('[name=body]').fill('Multi-line comment');await page.getByRole('button',{name:'Save annotation'}).click();await expect(page.locator('.pdf-mark')).toHaveCount(3);
+});
+
+test('Freehand PDF highlights and notes work on blank pages and survive zoom, edit, reload and backup',async({page,browser})=>{
+  await page.goto('/');
+  await page.locator('#bookInput').setInputFiles({name:'ink.pdf',mimeType:'application/pdf',buffer:Buffer.from(makePdf({blankSecond:true}))});
+  await page.getByRole('button',{name:'Read ink'}).click();await page.getByRole('button',{name:'Next'}).click();await expect(page.locator('.pdf-sheet')).toHaveAttribute('data-ready-page','2');
+  await page.getByRole('button',{name:'Freehand',exact:false}).click();await expect(page.locator('#pdfMode')).toHaveAttribute('aria-pressed','true');
+  const b=await page.locator('.pdf-sheet').boundingBox();
+  await page.mouse.move(b.x+80,b.y+80);await page.mouse.down();await page.mouse.move(b.x+150,b.y+85,{steps:7});await page.mouse.move(b.x+220,b.y+80,{steps:7});await page.mouse.up();
+  await expect(page.locator('.pdf-ink-preview path')).toHaveCount(1);await expect(page.locator('#selectionText')).toHaveText('Freehand marking');
+  await expect(page.getByRole('button',{name:'React to selection'})).toBeHidden();
+  await page.getByRole('button',{name:'Annotate selection'}).click();await page.locator('[name=body]').fill('Hand-drawn annotation');await page.getByRole('button',{name:'Save annotation'}).click();
+  const path=page.locator('.pdf-ink:not(.pdf-ink-preview) path');
+  await expect(path).toHaveCount(1);await expect(page.getByText('Hand-drawn annotation')).toBeVisible();
+  const normalized=async()=>path.evaluate(el=>{const [w,h]=el.ownerSVGElement.getAttribute('viewBox').split(' ').slice(2).map(Number);return el.getAttribute('d').slice(1).split(' L').map(s=>s.split(' ').map((v,i)=>Math.round(Number(v)/(i===0?w:h)*1000)));});
+  const original=await normalized();await page.locator('#zoom').selectOption('1.5');await expect(path).toHaveCount(1);expect(await normalized()).toEqual(original);
+  await page.locator('.annotation').filter({hasText:'Hand-drawn annotation'}).getByRole('button',{name:'Edit'}).click();await page.locator('[name=body]').fill('Edited ink note');await page.getByRole('button',{name:'Save annotation'}).click();await expect(page.getByText('Edited ink note')).toBeVisible();
+  await page.getByRole('button',{name:'Previous'}).click();await expect(path).toHaveCount(0);await page.getByRole('button',{name:'Next'}).click();await expect(path).toHaveCount(1);
+  await page.getByRole('button',{name:'Library'}).click();await page.reload();await page.getByRole('button',{name:'Resume reading'}).click();await expect(path).toHaveCount(1);await expect(page.locator('#pdfMode')).toHaveAttribute('aria-pressed','false');
+  await page.getByRole('button',{name:'Library'}).click();await page.getByRole('button',{name:'Backup',exact:true}).click();
+  const dl=page.waitForEvent('download');await page.getByRole('button',{name:'Export full backup'}).click();const download=await dl;
+  const fresh=await browser.newPage({viewport:{width:390,height:844}});await fresh.goto('/');await fresh.locator('#restoreInput').setInputFiles(await download.path());await fresh.getByRole('button',{name:'Read ink'}).click();await expect(fresh.locator('.pdf-ink:not(.pdf-ink-preview) path')).toHaveCount(1);await fresh.getByRole('button',{name:'Annotations'}).click();await expect(fresh.getByText('Edited ink note')).toBeVisible();await fresh.close();
+});
