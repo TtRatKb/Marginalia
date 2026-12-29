@@ -95,3 +95,94 @@ test('Reaction annotations coexist with other types and restore without changing
   invalid.annotations[1].anchor=anchor;invalid.annotations[1].textSnippet='';assert.throws(()=>validateManifest(invalid),/Invalid/);
   db.close();fresh.close();
 });
+
+test('Legacy progress and annotations become Read 1, rereads isolate state, and session backups restore atomically',async()=>{
+  const {ensureReadingSession,startReread,activeSession,selectReadingSession,setSessionFinished,sessionAnnotations,sessionsFor}=await import('../src/store.js');
+  const db=await openStore(uid()),blob=new Blob([makePdf()]),id=uid(),timestamp=now();
+  const source={id,kind:'pdf',title:'Rereads',filename:'rereads.pdf',fileFingerprint:await fingerprint(blob),createdAt:timestamp,updatedAt:timestamp};
+  const page=n=>({version:1,format:'pdf',page:n}),original={id:uid(),sourceId:id,kind:'tab',categoryId:'fiction-favourite',anchor:page(2),body:'Original tab',createdAt:timestamp,updatedAt:timestamp};
+  await db.change((s,f)=>{addSource(s,f,source,blob);saveProgress(s,id,page(2),100);s.annotations.push(original);});
+  const old=await db.read();
+  await db.change(s=>ensureReadingSession(s,id));
+  const migrated=await db.read(),first=activeSession(migrated,id);
+  assert.deepEqual(first.progress,old.progress[0]);assert.deepEqual(migrated.annotations[0],{...original,sessionId:first.id});
+  await db.change(s=>{setSessionFinished(s,id,first.id,true);startReread(s,id);});
+  const clean=await db.read(),second=activeSession(clean,id);
+  assert.equal(second.number,2);assert.equal(clean.progress.length,0);assert.deepEqual(sessionAnnotations(clean,id),[]);assert.equal(sessionAnnotations(clean,id,true)[0].id,original.id);
+  await db.change(s=>{
+    saveProgress(s,id,page(1),50,second.id);
+    saveProgress(s,id,page(2),100,first.id); // stale reader relocation
+    s.annotations.push({...original,id:uid(),sessionId:second.id,body:'Reread tab'});
+  });
+  const before=await db.read();assert.equal(before.progress[0].location.page,1);
+  assert.equal(sessionAnnotations(before,id).length,1);assert.equal(sessionAnnotations(before,id,true).length,2);
+  assert.ok(sessionsFor(before,id)[0].completedAt);
+  await db.change(s=>selectReadingSession(s,id,first.id));
+  const prior=await db.read();assert.equal(prior.progress[0].location.page,2);assert.equal(sessionAnnotations(prior,id,true).length,1);
+  await db.change(s=>selectReadingSession(s,id,second.id));
+  const expected=await db.read(),backup=await readBackup(await exportBackup(db)),fresh=await openStore(uid());
+  await fresh.change((s,f)=>mergeBackup(s,f,backup));assert.deepEqual(await fresh.read(),expected);
+  const manifest={schemaVersion:5,exportedAt:timestamp,...expected};
+  assert.deepEqual(validateManifest(manifest),expected);
+  const invalid=structuredClone(manifest);invalid.annotations[0].sessionId='unknown';assert.throws(()=>validateManifest(invalid),/Invalid/);
+  const invalidProgress=structuredClone(manifest);invalidProgress.progress[0].location=page(2);assert.throws(()=>validateManifest(invalidProgress),/Invalid/);
+  const invalidSession=structuredClone(manifest);invalidSession.readingSessions[1].number=1;assert.throws(()=>validateManifest(invalidSession),/Invalid/);
+  await fresh.change((s,f)=>removeSource(s,f,id));assert.equal((await fresh.read()).readingSessions.length,0);
+  db.close();fresh.close();
+});
+
+test('Reading Memories scopes reads, recognises favourite tabs, and round-trips explicit favourites',async()=>{
+  const {memoriesFor,isFavourite,toggleFavourite}=await import('../src/memories.js');
+  const {ensureReadingSession,startReread}=await import('../src/store.js');
+  const db=await openStore(uid()),blob=new Blob([makePdf()]),id=uid(),timestamp=now(),anchor={version:1,format:'pdf',page:1};
+  const source={id,kind:'pdf',title:'Memories',filename:'memories.pdf',fileFingerprint:await fingerprint(blob),createdAt:timestamp,updatedAt:timestamp};
+  const old={id:uid(),sourceId:id,kind:'tab',categoryId:'fiction-favourite',anchor,body:'Favourite moment',createdAt:timestamp,updatedAt:timestamp};
+  const note={id:uid(),sourceId:id,kind:'pageNote',anchor,body:'Personal thought',createdAt:timestamp,updatedAt:timestamp};
+  await db.change((s,f)=>{addSource(s,f,source,blob);s.annotations.push(old,note);});
+  let state=await db.read();assert.equal(memoriesFor(state,id).counts.favourites,1);
+  assert.equal(isFavourite(old),true);
+  await db.change(s=>{toggleFavourite(s,old.id,timestamp);toggleFavourite(s,note.id,timestamp);ensureReadingSession(s,id);startReread(s,id);});
+  state=await db.read();const first=state.readingSessions[0];
+  assert.equal(memoriesFor(state,id).counts.all,0);
+  assert.deepEqual(memoriesFor(state,id,first.id,'favourites').items.map(a=>a.id),[note.id]);
+  assert.equal(memoriesFor(state,id,first.id,'notes').counts.notes,2);
+  assert.equal(memoriesFor(state,id,'unknown'),null);
+  const backup=await readBackup(await exportBackup(db)),fresh=await openStore(uid());
+  await fresh.change((s,f)=>mergeBackup(s,f,backup));assert.deepEqual(await fresh.read(),state);
+  const invalid={schemaVersion:6,exportedAt:timestamp,...structuredClone(state)};invalid.annotations[0].favourite='yes';
+  assert.throws(()=>validateManifest(invalid),/Invalid/);
+  const oldSchema={schemaVersion:5,exportedAt:timestamp,...state};assert.throws(()=>validateManifest(oldSchema),/Invalid/);
+  db.close();fresh.close();
+});
+
+test('Theory Tracker keeps evidence linked to the same read, protects references and restores without copying annotations',async()=>{
+  const {ensureReadingSession,startReread}=await import('../src/store.js');
+  const {saveTheory,removeTheory,removeAnnotation,theoriesFor}=await import('../src/theories.js');
+  const db=await openStore(uid()),blob=new Blob([makePdf()]),id=uid(),timestamp=now(),anchor={version:1,format:'pdf',page:1};
+  const source={id,kind:'pdf',title:'Mystery',filename:'mystery.pdf',fileFingerprint:await fingerprint(blob),createdAt:timestamp,updatedAt:timestamp};
+  const annotation={id:uid(),sourceId:id,kind:'pageNote',anchor,body:'A clue',createdAt:timestamp,updatedAt:timestamp};
+  let theoryId=uid(),read1,read2;
+  await db.change((s,f)=>{
+    addSource(s,f,source,blob);read1=ensureReadingSession(s,id).id;s.annotations.push({...annotation,sessionId:read1});
+    saveTheory(s,{id:theoryId,sourceId:id,sessionId:read1,title:'Hidden key',claim:'The key is hidden nearby.',status:'open',resolution:'',evidence:[{annotationId:annotation.id,stance:'supports',note:'The door was locked.'}]},timestamp);
+    read2=startReread(s,id).id;
+  });
+  const first=await db.read();
+  assert.equal(theoriesFor(first,id,read2).length,0);
+  assert.equal(theoriesFor(first,id,read1).length,1);
+  await assert.rejects(db.change(s=>removeAnnotation(s,annotation.id)),/linked to a theory/);
+  assert.deepEqual(await db.read(),first);
+  await assert.rejects(db.change(s=>saveTheory(s,{...first.theories[0],id:uid(),sessionId:read2},timestamp)),/valid evidence/);
+  await db.change(s=>saveTheory(s,{...s.theories[0],status:'confirmed',resolution:'The key was under the mat.'},timestamp));
+  const state=await db.read();assert.equal(state.theories[0].resolvedAt,timestamp);assert.equal(state.annotations.length,1);
+  const backup=await readBackup(await exportBackup(db)),fresh=await openStore(uid());
+  await fresh.change((s,f)=>mergeBackup(s,f,backup));assert.deepEqual(await fresh.read(),state);
+  const invalid={schemaVersion:7,exportedAt:timestamp,...structuredClone(state)};invalid.theories[0].evidence[0].annotationId='unknown';
+  assert.throws(()=>validateManifest(invalid),/Invalid/);
+  const wrongRead={schemaVersion:7,exportedAt:timestamp,...structuredClone(state)};wrongRead.theories[0].sessionId=read2;
+  assert.throws(()=>validateManifest(wrongRead),/Invalid/);
+  await fresh.change(s=>removeTheory(s,theoryId));assert.equal((await fresh.read()).annotations.length,1);
+  await fresh.change(s=>removeAnnotation(s,annotation.id));assert.equal((await fresh.read()).annotations.length,0);
+  await db.change((s,f)=>removeSource(s,f,id));assert.equal((await db.read()).theories.length,0);
+  db.close();fresh.close();
+});
