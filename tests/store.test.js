@@ -388,3 +388,32 @@ test('Garden is a derived filtered view with voluntary rediscovery and no mutati
   const seen=new Set();assert.equal(new Set([nextRediscovery(all,seen,()=>0).key,nextRediscovery(all,seen,()=>0).key,nextRediscovery(all,seen,()=>0).key]).size,3);
   assert.deepEqual(state,before);db.close();
 });
+
+test('Idea lifecycle is opt-in, keeps original IDs and histories, supports reflection edits and safe schema 15 backup',async()=>{
+  const {saveIdeaLifecycle,lifecycleOf,ideaStatus,deleteIdeaReflection,clearIdeaLifecycle}=await import('../src/idea-lifecycle.js');
+  const {saveThought,deleteThought}=await import('../src/thoughts.js');
+  const {gardenItems}=await import('../src/garden.js');
+  const db=await openStore(uid()),fresh=await openStore(uid()),a='2026-01-01T10:00:00Z',b='2026-01-02T10:00:00Z',c='2026-01-03T10:00:00Z',d='2026-01-04T10:00:00Z';
+  const t={id:uid(),title:'Use retrieval',body:'Original thought',sources:[]},entity={kind:'thought',id:t.id};
+  await db.change(s=>saveThought(s,t,null,a));const original=await db.read();
+  assert.equal(ideaStatus(original,entity),'captured');assert.equal(original.ideaLifecycles,undefined);
+  await db.change(s=>saveIdeaLifecycle(s,entity,null,{status:'captured'},a));assert.deepEqual(await db.read(),original);
+  await db.change(s=>saveIdeaLifecycle(s,entity,null,{status:'want-to-try',text:'Try it in class'},b));
+  let state=await db.read(),r=lifecycleOf(state,entity),reflectionId=r.reflections[0].id;
+  await db.change(s=>saveIdeaLifecycle(s,entity,b,{status:'trying',text:'Tried it in class',reflectionId},c));
+  await assert.rejects(db.change(s=>saveIdeaLifecycle(s,entity,b,{status:'worked'},d)),/changed/);
+  await db.change(s=>saveIdeaLifecycle(s,entity,c,{status:'worked',text:'Students recalled it'},d));
+  state=await db.read();r=lifecycleOf(state,entity);
+  assert.deepEqual(state.thoughts,original.thoughts);assert.equal(r.reflections.length,2);assert.equal(r.reflections[0].id,reflectionId);assert.equal(r.reflections[0].createdAt,b);
+  assert.equal(r.reflections[0].updatedAt,c);assert.equal(gardenItems(state,{status:'worked',query:'students recalled'})[0].id,t.id);
+  assert.equal(gardenItems(state,{status:'captured'}).length,0);
+  await assert.rejects(db.change(s=>deleteThought(s,t.id,a)),/saved status or reflections/);
+  const zip=await exportBackup(db),backup=await readBackup(zip);
+  await fresh.change((s,f)=>mergeBackup(s,f,backup));assert.deepEqual(await fresh.read(),state);
+  await assert.rejects(fresh.change((s,f)=>mergeBackup(s,f,backup)),/Lifecycle conflict/i);assert.deepEqual(await fresh.read(),state);
+  const manifest={schemaVersion:15,exportedAt:a,...structuredClone(state)};manifest.ideaLifecycles[0].entity.id='missing';assert.throws(()=>validateManifest(manifest),/Invalid/);
+  const bad={schemaVersion:14,exportedAt:a,...structuredClone(state)};assert.throws(()=>validateManifest(bad),/Invalid/);
+  await db.change(s=>deleteIdeaReflection(s,entity,d,reflectionId,'2026-01-05T10:00:00Z'));state=await db.read();assert.equal(lifecycleOf(state,entity).reflections.length,1);
+  await db.change(s=>clearIdeaLifecycle(s,entity,lifecycleOf(s,entity).updatedAt));assert.equal(ideaStatus(await db.read(),entity),'captured');await db.change(s=>deleteThought(s,t.id,a));
+  assert.equal((await db.read()).thoughts.length,0);db.close();fresh.close();
+});
