@@ -1,3 +1,4 @@
+import {reactions,reactionLabel,validReaction,samePassage} from './reactions.js';
 import './style.css';
 import {openStore,now,uid,detectBook,fingerprint,addSource,removeSource,saveProgress,exportBackup,readBackup,mergeBackup} from './store.js';
 import {tabStyle,effectiveCategories,initStudio,categoriesForBook,shapes,validTabDesign,validTabSet} from './tab-studio.js';
@@ -142,9 +143,9 @@ async function openBook(id){
   shell(`<header class="topbar reader-top"><button data-action="library" class="quiet">← <span>Library</span></button><div class="reader-title"><strong>${esc(s.title)}</strong><small>${esc(s.author||s.kind.toUpperCase())}</small></div><button data-action="toggle-notes" class="quiet">Annotations <span id="noteCount">0</span></button></header>
   <main class="reading-layout"><section class="reading-main"><div class="reader-tools">${s.kind==='epub'?'<label>Font <select id="font"><option value="80">80%</option><option value="100">100%</option><option value="110">110%</option><option value="125">125%</option><option value="150">150%</option><option value="175">175%</option><option value="200">200%</option></select></label><label>Theme <select id="theme"><option value="warm">Warm</option><option value="light">Light</option><option value="dark">Dark</option></select></label><select id="chapters" aria-label="Chapters" hidden></select>':'<label>Zoom <select id="zoom"><option value="0">Fit width</option><option value=".75">75%</option><option value="1">100%</option><option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option></select></label><button data-action="page-note" class="quiet">＋ Page note / tab</button>'}<button data-action="bookmark" class="quiet" title="Bookmark current location">☆ Bookmark</button></div>
   <div class="reader-stage ${s.kind}" id="stage"><div class="loading" id="readerLoading">Opening your book…</div><div id="readerHost" data-theme="${settings.theme}"></div><nav id="tabRail" class="tab-rail" aria-label="Book tabs"></nav></div>
-  <div class="reader-footer"><div id="selection" class="selection-bar" hidden><span id="selectionText"></span><button data-action="annotate" class="primary">Annotate selection</button><button class="icon" data-action="clear-selection" aria-label="Clear selection">×</button></div>
+  <div class="reader-footer"><div id="selection" class="selection-bar" hidden><span id="selectionText"></span><button data-action="annotate" class="primary">Annotate selection</button><button class="quiet reaction-quick" data-action="react" aria-label="React to selection">☺ React</button><button class="icon" data-action="clear-selection" aria-label="Clear selection">×</button></div>
   <div class="reader-nav"><button data-action="prev" class="quiet" disabled>← Previous</button><div class="position"><span id="position">Opening…</span>${s.kind==='pdf'?'<form id="page-form" hidden><input id="page-number" type="number" min="1" aria-label="Go to page" required><button class="quiet">Go</button></form>':'<input id="epub-progress" type="range" min="0" max="100" value="0" aria-label="Jump to reading percentage" disabled>'}</div><button data-action="next" class="quiet" disabled>Next →</button></div></div></section>
-  <aside class="notes-panel" id="notesPanel"><div class="notes-head"><div><p class="eyebrow">MARGINS</p><h2>Annotations</h2></div><button data-action="toggle-notes" class="icon close-notes" aria-label="Close annotations">×</button></div><p class="notes-hint">${s.kind==='epub'?'Select a passage to highlight, tab or comment.':'Select text to highlight, tab or comment. Page notes also work without selectable text.'}</p><button class="link" data-action="categories">Tab Studio</button><label class="book-tab-set">Tab set<select id="bookTabSet" aria-label="Book tab set"></select></label><div id="notesList"></div></aside></main>`);
+  <aside class="notes-panel" id="notesPanel"><div class="notes-head"><div><p class="eyebrow">MARGINS</p><h2>Annotations</h2></div><button data-action="toggle-notes" class="icon close-notes" aria-label="Close annotations">×</button></div><p class="notes-hint">${s.kind==='epub'?'Select a passage to highlight, tab or comment.':'Select text to highlight, tab or comment. Page notes also work without selectable text.'}</p><button class="link" data-action="categories">Tab Studio</button><label class="book-tab-set">Tab set<select id="bookTabSet" aria-label="Book tab set"></select></label><label class="book-tab-set">Show<select id="annotationFilter" aria-label="Filter annotations"><option value="all">All annotations</option><option value="reaction">Reactions</option></select></label><div id="notesList"></div></aside></main>`);
   if(s.kind==='epub'){
     $('#font').value=String(settings.font);$('#theme').value=settings.theme;
     $('#font').onchange=e=>{settings.font=Number(e.target.value);prefs();reader?.font(settings.font);};
@@ -156,6 +157,7 @@ async function openBook(id){
     $('#page-form').onsubmit=e=>{e.preventDefault();runReader(()=>reader.jump({page:Number($('#page-number').value)}));};
   }
   $('#bookTabSet').onchange=async e=>{const setId=e.target.value;try{await change(st=>{const book=st.sources.find(b=>b.id===id);if(!book)throw Error('Book no longer exists.');if(setId){if(!st.tabSets?.some(s=>s.id===setId))throw Error('Tab set no longer exists.');book.tabSetId=setId;}else delete book.tabSetId;});renderAnnotations();}catch(e){error(e);renderAnnotations();}};
+  $('#annotationFilter').onchange=renderAnnotations;
   renderAnnotations();
   const syncChapter=()=>{const select=$('#chapters');if(!select||!currentChapter)return;const candidates=[...select.options].filter(o=>o.value.split('#')[0]===currentChapter.split('#')[0]);select.value=candidates.length===1?candidates[0].value:'';};
   const onPosition=(loc,percent,start,end,pages,href)=>{
@@ -172,7 +174,7 @@ async function openBook(id){
   };
   try{
     const blob=await store.file(id);if(!blob)throw Error('Book file is missing. Restore it from a backup.');
-    const options={blob,host:$('#readerHost'),initial:position,onPosition,onError:e=>{if(token===epoch)error(e);},onAnnotation:()=>{if(token===epoch)$('#notesPanel').classList.add('open');},theme:settings.theme,fontSize:settings.font,onSelectionCleared:()=>{if(token===epoch)clearSelection(false);},onTextAvailability:available=>{if(token===epoch)$('.notes-hint').textContent=available?'Select text to highlight, tab or comment. Page notes are also available.':'No selectable text on this page. Use a page note or tab.';},onSelection:(anchor,text)=>{
+    const options={blob,host:$('#readerHost'),initial:position,onPosition,onError:e=>{if(token===epoch)error(e);},onAnnotation:kind=>{if(token===epoch){$('#notesPanel').classList.add('open');if(kind==='reaction'){$('#annotationFilter').value='reaction';renderAnnotations(false);}else{$('#annotationFilter').value='all';renderAnnotations(false);}}},theme:settings.theme,fontSize:settings.font,onSelectionCleared:()=>{if(token===epoch)clearSelection(false);},onTextAvailability:available=>{if(token===epoch)$('.notes-hint').textContent=available?'Select text to highlight, tab or comment. Page notes are also available.':'No selectable text on this page. Use a page note or tab.';},onSelection:(anchor,text)=>{
       if(token!==epoch)return;selection={anchor,text};$('#selectionText').textContent=text;$('#selection').hidden=false;
     }};
     const instance=await (s.kind==='epub'?createEpubReader(options):createPdfReader(options));
@@ -184,8 +186,8 @@ async function openBook(id){
 }
 async function runReader(fn){if(!reader)return;try{clearSelection();await fn();}catch(e){error(e);}}
 function clearSelection(clearNative=true){selection=null;if($('#selection')){$('#selection').hidden=true;$('#selectionText').textContent='';}if(clearNative)reader?.clearSelection?.();}
-const labels={highlight:'Highlight',comment:'Comment',tab:'Tab',bookmark:'Bookmark',pageNote:'Page note'};
-function renderAnnotations(){
+const labels={highlight:'Highlight',comment:'Comment',tab:'Tab',bookmark:'Bookmark',pageNote:'Page note',reaction:'Reaction'};
+function renderAnnotations(refreshReader=true){
   if(!source||!$('#notesList'))return;
   const items=state.annotations.filter(a=>a.sourceId===source.id);
   $('#noteCount').textContent=items.length;
@@ -193,8 +195,29 @@ function renderAnnotations(){
   const selector=$('#bookTabSet');
   if(selector){selector.innerHTML='<option value="">All categories</option>'+(state.tabSets||[]).map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join('');selector.value=book?.tabSetId||'';}
   $('#tabRail').innerHTML=items.filter(a=>a.kind==='tab').map(a=>{const c=category(a.categoryId),label=c?.name||'Tab';return `<button class="edge-tab" data-action="jump" data-id="${a.id}" aria-label="Jump to tab: ${esc(label)}" title="${esc(label+': '+(a.textSnippet||a.body||'Saved location'))}">${tabSwatch(tabStyle(c,state.tabDesigns))}</button>`;}).join('');
-  $('#notesList').innerHTML=items.length?items.map(a=>`<article class="annotation" style="--annotation-color:${category(a.categoryId)?.color||'#b9a29a'}"><div class="annotation-kind"><span>${esc(category(a.categoryId)?.name||labels[a.kind])}</span><small>${a.anchor.format==='pdf'?'Page '+a.anchor.page:date(a.createdAt)}</small></div><button class="annotation-jump" data-action="jump" data-id="${a.id}">${a.textSnippet?'<q>'+esc(a.textSnippet)+'</q>':esc(a.kind==='bookmark'?'Saved location':a.body||'Jump to location')}</button>${a.body&&a.textSnippet?'<p>'+esc(a.body)+'</p>':''}<div class="annotation-actions"><button class="link" data-action="jump" data-id="${a.id}">Go to location</button>${['comment','pageNote','tab'].includes(a.kind)?`<button class="link" data-action="edit-note" data-id="${a.id}">Edit</button>`:''}<button class="link danger" data-action="delete-note" data-id="${a.id}">Delete</button></div></article>`).join(''):'<div class="notes-empty">No annotations yet. Keep something worth remembering.</div>';
-  reader?.annotations(items,effective);
+  const visible=$('#annotationFilter').value==='reaction'?items.filter(a=>a.kind==='reaction'):items;
+  $('#notesList').innerHTML=visible.length?visible.map(a=>`<article class="annotation" style="--annotation-color:${category(a.categoryId)?.color||'#b9a29a'}"><div class="annotation-kind"><span>${a.kind==='reaction'?'<span class="reaction-note-emoji">'+esc(a.emoji)+'</span> '+esc(reactionLabel(a.emoji)):esc(category(a.categoryId)?.name||labels[a.kind])}</span><small>${a.anchor.format==='pdf'?'Page '+a.anchor.page:date(a.createdAt)}</small></div><button class="annotation-jump" data-action="jump" data-id="${a.id}">${a.textSnippet?'<q>'+esc(a.textSnippet)+'</q>':esc(a.kind==='bookmark'?'Saved location':a.body||'Jump to location')}</button>${a.body&&a.textSnippet?'<p>'+esc(a.body)+'</p>':''}<div class="annotation-actions"><button class="link" data-action="jump" data-id="${a.id}">Go to location</button>${['comment','pageNote','tab','reaction'].includes(a.kind)?`<button class="link" data-action="edit-note" data-id="${a.id}">Edit</button>`:''}<button class="link danger" data-action="delete-note" data-id="${a.id}">Delete</button></div></article>`).join(''):'<div class="notes-empty">'+($('#annotationFilter').value==='reaction'?'No reactions yet. Select a passage to react.':'No annotations yet. Keep something worth remembering.')+'</div>';
+  if(refreshReader!==false)reader?.annotations(items,effective);
+}
+function react(existing){
+  if(!source||(!existing&&!selection))return;
+  const chosen=existing?{anchor:existing.anchor,text:existing.textSnippet}:selection,sourceId=source.id;
+  const d=dialog(existing?'Change reaction':'React to passage',`<blockquote>${esc(chosen.text)}</blockquote><div class="reaction-picker">${reactions.map(r=>`<button type="button" class="reaction-option ${r.emoji===existing?.emoji?'chosen':''}" data-emoji="${r.emoji}" aria-pressed="${r.emoji===existing?.emoji}" aria-label="${esc(r.label)}"><span>${r.emoji}</span><small>${esc(r.label)}</small></button>`).join('')}</div>`);
+  d.querySelectorAll('[data-emoji]').forEach(button=>button.onclick=async()=>{
+    const emoji=button.dataset.emoji;if(!validReaction(emoji))return;
+    d.querySelectorAll('[data-emoji]').forEach(b=>b.disabled=true);
+    try{
+      let duplicate=false;
+      await change(st=>{
+        if(!st.sources.some(s=>s.id===sourceId))throw Error('Book no longer exists.');
+        const found=st.annotations.find(a=>a.sourceId===sourceId&&a.kind==='reaction'&&a.id!==existing?.id&&a.emoji===emoji&&a.textSnippet===chosen.text&&samePassage(a.anchor,chosen.anchor));
+        if(found){duplicate=true;return;}
+        if(existing){const a=st.annotations.find(a=>a.id===existing.id);if(!a)throw Error('Reaction no longer exists.');a.emoji=emoji;a.updatedAt=now();}
+        else st.annotations.push({id:uid(),sourceId,kind:'reaction',anchor:chosen.anchor,textSnippet:chosen.text,emoji,createdAt:now(),updatedAt:now()});
+      });
+      d.close();clearSelection();renderAnnotations();message(duplicate?'You already reacted this way.':'Reaction saved.');
+    }catch(e){error(e);d.querySelectorAll('[data-emoji]').forEach(b=>b.disabled=false);}
+  });
 }
 function annotate(existing,forcePage=false){
   if(!source||!position)return;
@@ -237,10 +260,11 @@ app.addEventListener('click',async e=>{
       case 'next':await runReader(()=>reader.next());break;
       case 'clear-selection':clearSelection();break;
       case 'annotate':if(selection)annotate();break;
+      case 'react':if(selection)react();break;
       case 'page-note':if(reader)annotate(undefined,true);break;
       case 'bookmark':if(reader&&position){const anchor=position,sourceId=source.id;await change(st=>st.annotations.push({id:uid(),sourceId,kind:'bookmark',anchor,createdAt:now(),updatedAt:now()}));renderAnnotations();message('Bookmark saved.');}break;
       case 'jump':{const a=state.annotations.find(a=>a.id===id);if(a){$('#notesPanel').classList.remove('open');await runReader(()=>reader.jump(a.anchor,a.textSnippet));}break;}
-      case 'edit-note':{const a=state.annotations.find(a=>a.id===id);if(a)annotate(a);break;}
+      case 'edit-note':{const a=state.annotations.find(a=>a.id===id);if(a)a.kind==='reaction'?react(a):annotate(a);break;}
       case 'delete-note':if(confirm('Delete this annotation?')){await change(st=>{st.annotations=st.annotations.filter(a=>a.id!==id);});renderAnnotations();message('Annotation deleted.');}break;
     }
   }catch(e){error(e);}

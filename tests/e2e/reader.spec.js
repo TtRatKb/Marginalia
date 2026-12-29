@@ -219,3 +219,55 @@ test('Tab Studio reusable design, book set and edge tabs update and restore',asy
   await fresh.getByRole('button',{name:'Annotations'}).click();await expect(fresh.locator('#bookTabSet option:checked')).toHaveText('Romance');
   await fresh.close();
 });
+
+test('Private EPUB and PDF reactions coexist with highlights, group, edit and restore',async({page,browser})=>{
+  await page.goto('/');
+  await page.locator('#bookInput').setInputFiles({name:'reaction.epub',mimeType:'application/epub+zip',buffer:Buffer.from(await makeEpub())});
+  await page.getByRole('button',{name:'Read Garden of Notes'}).click();
+  const passage=page.frameLocator('#readerHost iframe').locator('#quote');
+  await expect(passage).toBeVisible();
+  const select=async locator=>{
+    await expect(page.locator('#dialog')).not.toBeVisible();
+    await locator.evaluate(el=>{const sel=el.ownerDocument.getSelection(),r=el.ownerDocument.createRange();r.selectNodeContents(el);sel.removeAllRanges();sel.addRange(r);el.ownerDocument.dispatchEvent(new Event('selectionchange'));});
+  };
+  const react=async(locator,label)=>{
+    await select(locator);await page.getByRole('button',{name:'React to selection'}).click();await page.getByRole('button',{name:label,exact:true}).click();
+    await expect(page.locator('#dialog')).not.toBeVisible();
+  };
+  await select(passage);await page.getByRole('button',{name:'Annotate selection'}).click();await page.getByRole('button',{name:'Save annotation'}).click();
+  await react(passage,'Love');await react(passage,'Laugh');await react(passage,'Love');
+  await expect(page.locator('.annotation')).toHaveCount(3);
+  const epubBadge=page.locator('.epub-reaction-marker');
+  await expect(epubBadge).toHaveCount(1);await expect(epubBadge).toContainText('❤️ 😂');
+  await expect(page.locator('[ref="marginalia-mark"]')).toHaveCount(1);
+  await epubBadge.click();await expect(page.locator('#annotationFilter')).toHaveValue('reaction');await expect(page.locator('.annotation')).toHaveCount(2);
+  await page.locator('.annotation').filter({hasText:'Laugh'}).getByRole('button',{name:'Edit'}).click();
+  await page.getByRole('button',{name:'Swoon',exact:true}).click();
+  await expect(epubBadge).toContainText('❤️ 😍');
+  await page.locator('#font').selectOption('125');await expect(epubBadge).toBeVisible();
+  await page.getByRole('button',{name:'Next'}).click();await expect(epubBadge).toHaveCount(0);
+  await page.getByRole('button',{name:'Previous'}).click();await expect(epubBadge).toContainText('❤️ 😍');
+  await page.locator('.annotation').filter({hasText:'Swoon'}).getByRole('button',{name:'Delete'}).click({trial:true});
+  page.once('dialog',d=>d.accept());await page.locator('.annotation').filter({hasText:'Swoon'}).getByRole('button',{name:'Delete'}).click();
+  await expect(epubBadge).toHaveText('❤️');await expect(page.locator('[ref="marginalia-mark"]')).toHaveCount(1);
+  await page.getByRole('button',{name:'Library'}).click();
+  await page.locator('#bookInput').setInputFiles({name:'reaction.pdf',mimeType:'application/pdf',buffer:Buffer.from(makePdf())});
+  await page.getByRole('button',{name:'Read reaction'}).click();
+  await expect(page.locator('#position')).toHaveText('Page 1 of 2');
+  const word=page.locator('.pdf-text-content span').filter({hasText:'A test page'});
+  await react(word,'Insight');await react(word,'Thinking');
+  const pdfBadge=page.locator('.pdf-reaction-marker');
+  await expect(pdfBadge).toHaveText('💡 🤔');await expect(page.locator('.pdf-mark')).toHaveCount(0);
+  await page.locator('#zoom').selectOption('1.5');await expect(pdfBadge).toHaveText('💡 🤔');
+  await page.getByRole('button',{name:'Next'}).click();await expect(pdfBadge).toHaveCount(0);
+  await page.getByRole('button',{name:'Previous'}).click();await expect(pdfBadge).toHaveText('💡 🤔');
+  await pdfBadge.click();await expect(page.locator('#annotationFilter')).toHaveValue('reaction');await expect(page.locator('.annotation')).toHaveCount(2);
+  await page.getByRole('button',{name:'Library'}).click();await page.getByRole('button',{name:'Backup',exact:true}).click();
+  const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Export full backup'}).click()]);
+  const fresh=await browser.newPage({viewport:{width:390,height:844}});await fresh.goto('/');
+  await fresh.locator('#restoreInput').setInputFiles(await download.path());
+  await fresh.getByRole('button',{name:'Read reaction'}).click();await expect(fresh.locator('.pdf-reaction-marker')).toHaveText('💡 🤔');
+  await fresh.getByRole('button',{name:'Library'}).click();await fresh.getByRole('button',{name:'Read Garden of Notes'}).click();
+  await expect(fresh.locator('.epub-reaction-marker')).toHaveText('❤️');await expect(fresh.locator('[ref="marginalia-mark"]')).toHaveCount(1);
+  await fresh.close();
+});

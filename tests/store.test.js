@@ -78,3 +78,20 @@ test('Tab Studio designs, semantic categories and per-book sets survive backups 
   assert.deepEqual(await conflict.read(),baseline);
   db.close();fresh.close();conflict.close();
 });
+
+test('Reaction annotations coexist with other types and restore without changing anchors or IDs',async()=>{
+  const db=await openStore(uid()),blob=new Blob([makePdf()]),id=uid(),timestamp=now();
+  const source={id,kind:'pdf',title:'Reactions',filename:'reactions.pdf',fileFingerprint:await fingerprint(blob),createdAt:timestamp,updatedAt:timestamp};
+  const anchor={version:2,format:'pdf',page:1,rects:[{left:.1,top:.2,right:.3,bottom:.4}]};
+  const base={sourceId:id,anchor,textSnippet:'A test reaction',createdAt:timestamp,updatedAt:timestamp};
+  await db.change((s,f)=>{addSource(s,f,source,blob);s.annotations.push({...base,id:uid(),kind:'highlight'},{...base,id:uid(),kind:'reaction',emoji:'❤️'},{...base,id:uid(),kind:'reaction',emoji:'😂'});});
+  const state=await db.read(),backup=await readBackup(await exportBackup(db)),fresh=await openStore(uid());
+  await fresh.change((s,f)=>mergeBackup(s,f,backup));assert.deepEqual(await fresh.read(),state);
+  const manifest={schemaVersion:4,exportedAt:timestamp,...state};
+  assert.deepEqual(validateManifest(manifest),state);
+  assert.throws(()=>validateManifest({...manifest,schemaVersion:3,tabDesigns:[],tabSets:[]}),/Invalid/);
+  const invalid=structuredClone(manifest);invalid.annotations[1].emoji='<script>';assert.throws(()=>validateManifest(invalid),/Invalid/);
+  invalid.annotations[1].emoji='❤️';invalid.annotations[1].anchor={version:1,format:'pdf',page:1};assert.throws(()=>validateManifest(invalid),/Invalid/);
+  invalid.annotations[1].anchor=anchor;invalid.annotations[1].textSnippet='';assert.throws(()=>validateManifest(invalid),/Invalid/);
+  db.close();fresh.close();
+});

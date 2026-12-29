@@ -1,4 +1,5 @@
 import JSZip from 'jszip';
+import {validReaction} from './reactions.js';
 import {validTabDesign,validTabSet} from './tab-studio.js';
 
 export const MAX_BOOK = 100 * 1024 * 1024;
@@ -90,16 +91,18 @@ function validPdfTextAnchor(a){
   return a?.format==='pdf'&&a.version===2&&Number.isSafeInteger(a.page)&&a.page>=1&&Array.isArray(a.rects)&&a.rects.length>0&&a.rects.length<=512&&a.rects.every(r=>r&&['left','top','right','bottom'].every(k=>Number.isFinite(r[k])&&r[k]>=0&&r[k]<=1)&&r.left<r.right&&r.top<r.bottom);
 }
 function validAnnotation(a,kind,schema){
+  if(a.kind==='reaction')return schema>=4&&validReaction(a.emoji)&&isStr(a.textSnippet)&&a.categoryId===undefined&&(kind==='epub'?validLocation(a.anchor,kind):validPdfTextAnchor(a.anchor));
+  if(a.emoji!==undefined)return false;
   if(kind==='pdf'&&a.anchor?.version===2)return schema>=2&&validPdfTextAnchor(a.anchor)&&['highlight','comment','tab'].includes(a.kind)&&isStr(a.textSnippet);
   return validLocation(a.anchor,kind)&&(kind==='epub'?['highlight','tab','comment','bookmark']:['pageNote','tab','bookmark']).includes(a.kind);
 }
 function unique(items,key){return items.every(x=>x&&isId(x[key]))&&new Set(items.map(x=>x[key])).size===items.length;}
 export function validateManifest(m) {
-  const fail=()=>{throw Error('Invalid or unsupported backup (expected schema version 1, 2 or 3).');};
-  if(!m||![1,2,3].includes(m.schemaVersion)||!isDate(m.exportedAt)||!['sources','progress','tabCategories','annotations'].every(k=>Array.isArray(m[k])))fail();
+  const fail=()=>{throw Error('Invalid or unsupported backup (expected schema version 1, 2, 3 or 4).');};
+  if(!m||![1,2,3,4].includes(m.schemaVersion)||!isDate(m.exportedAt)||!['sources','progress','tabCategories','annotations'].every(k=>Array.isArray(m[k])))fail();
   if(!unique(m.sources,'id')||!unique(m.progress,'sourceId')||!unique(m.tabCategories,'id')||!unique(m.annotations,'id'))fail();
   const sources=new Map(m.sources.map(s=>[s.id,s])), cats=new Set(m.tabCategories.map(c=>c.id));
-  const studio=m.schemaVersion===3;
+  const studio=m.schemaVersion===3||(m.schemaVersion===4&&(m.tabDesigns!==undefined||m.tabSets!==undefined));
   if(studio&&(!Array.isArray(m.tabDesigns)||!Array.isArray(m.tabSets)||!unique(m.tabDesigns,'id')||!unique(m.tabSets,'id')||m.tabDesigns.some(d=>!validTabDesign(d)||!isDate(d.createdAt))||m.tabSets.some(s=>!validTabSet(s,cats)||!isDate(s.createdAt))))fail();
   if(!studio&&(m.tabDesigns!==undefined||m.tabSets!==undefined))fail();
   const designs=new Set((m.tabDesigns||[]).map(d=>d.id)),sets=new Set((m.tabSets||[]).map(s=>s.id));
@@ -114,7 +117,7 @@ export function validateManifest(m) {
 }
 export async function exportBackup(store) {
   const {state,files}=await store.snapshot();
-  const manifest={schemaVersion:state.tabDesigns||state.tabSets?3:2,exportedAt:now(),...state};
+  const manifest={schemaVersion:state.annotations.some(a=>a.kind==='reaction')?4:state.tabDesigns||state.tabSets?3:2,exportedAt:now(),...state};
   validateManifest(manifest);
   const zip=new JSZip();zip.file('manifest.json',JSON.stringify(manifest,null,2));
   for(const s of state.sources){const blob=files.get(s.id);if(!blob)throw Error('Missing local book: '+s.title);zip.file('books/'+s.id,await blob.arrayBuffer());}
