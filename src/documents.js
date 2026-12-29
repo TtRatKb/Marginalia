@@ -1,3 +1,4 @@
+import {clearOrganizationEntity} from './organization.js';
 import {assertUnlinked} from './connections.js';
 import {thoughtText} from './thoughts.js';
 export const blockTypes=[['paragraph','Text'],['heading','Heading'],['bullet','Bullet'],['check','Checklist'],['quote','Quote'],['thought','Thought']];
@@ -46,5 +47,6 @@ export function deleteDocument(state,id,expected){
   const d=state.documents?.find(d=>d.id===id);
   if(!d||d.updatedAt!==expected)throw Error('This document changed. Reopen it before deleting.');
   assertUnlinked(state,{kind:'document',id:id});
+  clearOrganizationEntity(state,{kind:'document',id:id});
   state.documents=state.documents.filter(d=>d.id!==id);
 }

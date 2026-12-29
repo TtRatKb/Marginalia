@@ -273,3 +273,29 @@ test('Topics, typed connections and derived backlinks preserve IDs, reject inval
   assert.equal((await db.read()).topics.length,0);assert.equal((await db.read()).connections.length,0);
   db.close();fresh.close();
 });
+
+test('Organization supports nested folders, multiple spaces and tags, stable assignments and safe v11 backup',async()=>{
+  const {saveGroup,deleteGroup,setEntityGroups,groupsFor,matchesGroup}=await import('../src/organization.js');
+  const {saveThought,deleteThought}=await import('../src/thoughts.js');
+  const {documentDraft,saveDocument}=await import('../src/documents.js');
+  const {saveTopic}=await import('../src/connections.js');
+  const db=await openStore(uid()),fresh=await openStore(uid()),a='2026-01-01T10:00:00Z',b='2026-01-02T10:00:00Z';
+  const parent={id:uid(),kind:'folder',title:'Work'},child={id:uid(),kind:'folder',title:'Maths',parentId:parent.id},spaceA={id:uid(),kind:'space',title:'Teaching'},spaceB={id:uid(),kind:'space',title:'Personal Growth'},tag={id:uid(),kind:'tag',title:'Insight'},collection={id:uid(),kind:'collection',title:'Resources'};
+  const doc=documentDraft();doc.title='Study';const t={id:uid(),title:'Observation',body:'Thought',sources:[]},topic={id:uid(),title:'Learning',description:''};
+  const d={kind:'document',id:doc.id},te={kind:'thought',id:t.id},tp={kind:'topic',id:topic.id};
+  await db.change(s=>{saveDocument(s,doc,null,a);saveThought(s,t,null,a);saveTopic(s,topic,null,a);for(const g of [parent,child,spaceA,spaceB,tag,collection])saveGroup(s,g,null,a);
+    setEntityGroups(s,d,[child.id,spaceA.id,spaceB.id,tag.id,collection.id],[],a);setEntityGroups(s,te,[spaceA.id],[],a);setEntityGroups(s,tp,[spaceA.id],[],a);});
+  let state=await db.read();assert.equal(matchesGroup(state,d,parent.id),true);assert.equal(matchesGroup(state,d,spaceB.id),true);assert.equal(matchesGroup(state,te,spaceB.id),false);assert.equal(state.documents.length,1);assert.equal(state.thoughts.length,1);
+  const old=groupsFor(state,d);const stable=state.memberships.find(m=>m.groupId===spaceA.id&&m.entity.id===doc.id).id;
+  await assert.rejects(db.change(s=>saveGroup(s,{...parent,parentId:child.id},a,b)),/cycles/);
+  await assert.rejects(db.change(s=>setEntityGroups(s,d,[parent.id,child.id],old,b)),/at most one folder/);
+  await assert.rejects(db.change(s=>deleteGroup(s,parent.id,a)),/child folders/);
+  await db.change(s=>setEntityGroups(s,d,[parent.id,spaceA.id,spaceB.id,tag.id],old,b));
+  state=await db.read();assert.equal(state.memberships.find(m=>m.groupId===spaceA.id&&m.entity.id===doc.id).id,stable);
+  const backup=await readBackup(await exportBackup(db));await fresh.change((s,f)=>mergeBackup(s,f,backup));assert.deepEqual(await fresh.read(),state);
+  await assert.rejects(fresh.change((s,f)=>mergeBackup(s,f,backup)),/Organization conflict/);assert.deepEqual(await fresh.read(),state);
+  const invalid={schemaVersion:11,exportedAt:a,...structuredClone(state)};invalid.memberships[0].entity.id='unknown';assert.throws(()=>validateManifest(invalid),/Invalid/);
+  const badFolder={schemaVersion:11,exportedAt:a,...structuredClone(state)};badFolder.groups.find(g=>g.id===parent.id).parentId=child.id;assert.throws(()=>validateManifest(badFolder),/Invalid/);
+  await db.change(s=>{deleteGroup(s,spaceB.id,a);deleteThought(s,t.id,a);});state=await db.read();assert.equal(state.documents.length,1);assert.equal(state.memberships.some(m=>m.groupId===spaceB.id||m.entity.id===t.id),false);
+  db.close();fresh.close();
+});

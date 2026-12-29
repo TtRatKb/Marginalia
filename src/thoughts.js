@@ -1,3 +1,4 @@
+import {clearOrganizationEntity} from './organization.js';
 import {assertUnlinked} from './connections.js';
 const id=v=>typeof v==='string'&&/^[a-zA-Z0-9_-]{1,128}$/.test(v);
 const date=v=>typeof v==='string'&&Number.isFinite(Date.parse(v));
@@ -34,6 +35,7 @@ export function deleteThought(state,thoughtId,expected){
   if(!t||t.updatedAt!==expected)throw Error('This thought changed. Reopen it before deleting.');
   if(state.documents?.some(d=>[d,...d.revisions].some(v=>v.blocks.some(b=>b.thoughtId===thoughtId))))throw Error('This thought is referenced by a document or its history. Remove the referencing document and its history before deleting the thought.');
   assertUnlinked(state,{kind:'thought',id:thoughtId});
+  clearOrganizationEntity(state,{kind:'thought',id:thoughtId});
   state.thoughts=state.thoughts.filter(t=>t.id!==thoughtId);
 }
 export const thoughtText=(state,b)=>{const t=state.thoughts?.find(t=>t.id===b.thoughtId);return t?t.title+' '+t.body:'';};

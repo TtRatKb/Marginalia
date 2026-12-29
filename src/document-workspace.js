@@ -1,8 +1,10 @@
+import {groupOptions} from './organization-workspace.js';
+import {matchesGroup,setEntityGroups} from './organization.js';
 import {blockTypes,makeBlock,documentDraft,findDocuments,saveDocument,deleteDocument,restoreDocumentRevision} from './documents.js';
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const stamp=v=>new Date(v).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'});
 const label=t=>blockTypes.find(([k])=>k===t)?.[1];
-export function mountDocuments(root,{getState,change,now,error,message,onExit,openThoughts,openConnections,initialDocId}){
+export function mountDocuments(root,{getState,change,now,error,message,onExit,openThoughts,openConnections,initialDocId,getView,setView,openOrganization}){
   let draft=null,saved=null,baseline='',query='',writing=false,history=false;
   const list=root.querySelector('#documentList'),editor=root.querySelector('#documentEditor'),search=root.querySelector('#documentSearch');
   const dirty=()=>!!draft&&JSON.stringify(draft)!==baseline;
@@ -15,7 +17,8 @@ export function mountDocuments(root,{getState,change,now,error,message,onExit,op
     if(newDoc)editor.querySelector('[name=title]')?.focus();
   }
   function drawList(){
-    const docs=findDocuments(getState(),query);
+    const state=getState(),view=getView(),docs=findDocuments(state,query).filter(d=>matchesGroup(state,{kind:'document',id:d.id},view));
+    root.querySelector('#documentGroup').innerHTML=groupOptions(state,view);
     list.innerHTML=docs.length?docs.map(d=>`<button class="doc-list-item ${draft?.id===d.id?'selected':''}" data-doc="open" data-id="${d.id}" aria-pressed="${draft?.id===d.id}"><strong>${esc(d.title)}</strong><small>${esc(d.blocks.find(b=>b.text?.trim())?.text.slice(0,100)||'Empty document')}</small><small>${esc(stamp(d.updatedAt))}</small></button>`).join(''):`<p class="doc-empty">${query?'No matching documents.':'No documents yet.'}</p>`;
   }
   function status(){
@@ -27,10 +30,11 @@ export function mountDocuments(root,{getState,change,now,error,message,onExit,op
   const thoughtContent=b=>{const t=thoughtOf(b);return `<div class="doc-thought"><label>Embedded thought<select data-doc-field="thoughtId" aria-label="Choose embedded thought">${thoughtOptions(b.thoughtId)}</select></label>${t?`<strong>${esc(t.title)}</strong><p>${esc(t.body)}</p><button class="link" data-doc="edit-thought" data-id="${t.id}">Edit thought ↗</button>`:'<p>Thought not found.</p>'}</div>`;};
   function showThoughts(id){openThoughts(id,draw,()=>{if(!allowLeave())return false;window.removeEventListener('beforeunload',beforeUnload);return true;});}
   function showNetwork(entity){openConnections(entity,draw,()=>{if(!allowLeave())return false;window.removeEventListener('beforeunload',beforeUnload);return true;});}
+  function showOrganization(entity){openOrganization(entity,draw,()=>{if(!allowLeave())return false;window.removeEventListener('beforeunload',beforeUnload);return true;});}
   function draw(){
     drawList();
     if(!draft){editor.innerHTML='<div class="doc-welcome"><h2>Make room for an idea.</h2><p>Create a document for your thoughts, reflections or study notes.</p><button class="primary" data-doc="new">Create a document</button></div>';return;}
-    editor.innerHTML=`<div class="doc-editor-toolbar"><span id="documentStatus" role="status"></span><div><button class="quiet" data-doc="document-connections" ${saved?'':'disabled'}>Connections</button><button class="quiet" data-doc="history" ${saved?'':'disabled'} aria-expanded="${history}">History${saved?' ('+saved.revisions.length+')':''}</button><button class="quiet danger" data-doc="delete">Delete document</button><button class="primary" data-doc="save">Save document</button></div></div>
+    editor.innerHTML=`<div class="doc-editor-toolbar"><span id="documentStatus" role="status"></span><div><button class="quiet" data-doc="document-organize" ${saved?'':'disabled'}>Organize</button><button class="quiet" data-doc="document-connections" ${saved?'':'disabled'}>Connections</button><button class="quiet" data-doc="history" ${saved?'':'disabled'} aria-expanded="${history}">History${saved?' ('+saved.revisions.length+')':''}</button><button class="quiet danger" data-doc="delete">Delete document</button><button class="primary" data-doc="save">Save document</button></div></div>
       <label class="sr-only" for="documentTitle">Document title</label><input id="documentTitle" name="title" maxlength="200" placeholder="Untitled document" value="${esc(draft.title)}">
       <div class="doc-blocks">${draft.blocks.map((b,i)=>`<article class="doc-block type-${b.type}" data-block="${b.id}"><div class="doc-block-tools"><label class="sr-only" for="kind-${b.id}">Block type ${i+1}</label><select id="kind-${b.id}" data-doc-field="type">${blockTypes.filter(([k])=>b.type==='thought'?k==='thought':k!=='thought').map(([k,t])=>`<option value="${k}" ${k===b.type?'selected':''}>${t}</option>`).join('')}</select><div><button class="icon" data-doc="up" aria-label="Move block ${i+1} up" ${i===0?'disabled':''}>↑</button><button class="icon" data-doc="down" aria-label="Move block ${i+1} down" ${i===draft.blocks.length-1?'disabled':''}>↓</button><button class="icon danger" data-doc="remove-block" aria-label="Remove block ${i+1}">×</button></div></div><div class="doc-block-content">${b.type==='thought'?thoughtContent(b):`${b.type==='check'?`<input type="checkbox" data-doc-field="checked" aria-label="Complete block ${i+1}" ${b.checked?'checked':''}>`:b.type==='bullet'?'<span aria-hidden="true">•</span>':''}<textarea data-doc-field="text" aria-label="${label(b.type)} block ${i+1}" maxlength="50000" rows="${b.type==='heading'||b.type==='check'?2:3}" placeholder="${b.type==='heading'?'Section heading':'Write something…'}">${esc(b.text)}</textarea>`}</div></article>`).join('')}</div>
       <div class="doc-add"><label for="addBlockType">Add block</label><select id="addBlockType">${blockTypes.map(([k,t])=>`<option value="${k}" ${k==='thought'&&!getState().thoughts?.length?'disabled':''}>${t}</option>`).join('')}</select><button class="quiet" data-doc="add">＋ Add block</button></div>
@@ -42,6 +46,7 @@ export function mountDocuments(root,{getState,change,now,error,message,onExit,op
     try{await action();}catch(e){error(e);}finally{writing=false;root.inert=false;status();}
   }
   search.oninput=()=>{query=search.value;drawList();};
+  root.querySelector("#documentGroup").onchange=e=>{setView(e.target.value);drawList();};
   root.addEventListener('input',e=>{
     if(!draft||writing)return;
     const t=e.target,block=draft.blocks.find(b=>b.id===t.closest('[data-block]')?.dataset.block);
@@ -61,6 +66,8 @@ export function mountDocuments(root,{getState,change,now,error,message,onExit,op
     const a=btn.dataset.doc,id=btn.dataset.id;
     if(a==='exit'){if(allowLeave()){window.removeEventListener('beforeunload',beforeUnload);onExit();}return;}
     if(a==='thoughts'){showThoughts();return;}
+    if(a==='organize'){showOrganization();return;}
+    if(a==='document-organize'&&saved){showOrganization({kind:'document',id:saved.id});return;}
     if(a==='connections'){showNetwork();return;}
     if(a==='document-connections'&&saved){showNetwork({kind:'document',id:saved.id});return;}
     if(a==='edit-thought'){showThoughts(id);return;}
@@ -69,7 +76,7 @@ export function mountDocuments(root,{getState,change,now,error,message,onExit,op
     if(!draft)return;
     if(a==='save'){
       if(!draft.title.trim()){error(Error('Enter a document title.'));editor.querySelector('[name=title]').focus();return;}
-      await persist(async()=>{let result;await change(s=>{result=saveDocument(s,draft,saved?.updatedAt??null,now());});open(result);message('Document saved.');});return;
+      await persist(async()=>{let result;await change(s=>{result=saveDocument(s,draft,saved?.updatedAt??null,now());const group=getView();if(!saved&&group&&s.groups?.some(g=>g.id===group))setEntityGroups(s,{kind:'document',id:result.id},[group],[],now());});open(result);message('Document saved.');});return;
     }
     if(a==='delete'){if(!confirm(saved?'Permanently delete this document and its version history?':'Discard this new document?'))return;
       if(!saved){open(null);return;}

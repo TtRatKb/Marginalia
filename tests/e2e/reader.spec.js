@@ -522,3 +522,29 @@ test('Topics and Connections show typed backlinks, embedded thoughts and safe na
   await expect(fresh.getByRole('textbox',{name:'Document title'})).toHaveValue('Study notes');
   await fresh.close();
 });
+
+test('Spaces, folders, collections and tags filter shared records and restore memberships',async({page,browser})=>{
+  await page.goto('./');
+  await page.locator('#bookInput').setInputFiles({name:'organized.pdf',mimeType:'application/pdf',buffer:Buffer.from(makePdf())});
+  await expect(page.getByRole('button',{name:'Read organized'})).toBeVisible();
+  await page.getByRole('button',{name:'Organize',exact:true}).click();
+  async function create(kind,title,parent){
+    await page.getByRole('button',{name:'New group'}).click();await page.locator('#groupForm [name=kind]').selectOption(kind);
+    if(kind==='space'&&title==='Teaching')await page.locator('#groupForm [name=template]').selectOption({label:'Teaching'});else await page.locator('#groupForm [name=title]').fill(title);if(parent)await page.locator('#groupForm [name=parent]').selectOption({label:parent});
+    await page.getByRole('button',{name:'Save group'}).click();await expect(page.locator('.org-detail')).toContainText(title);
+  }
+  await create('space','Teaching');await create('space','Fiction');await create('folder','Work');await create('folder','Maths','Work');await create('collection','Resources');await create('tag','Insight');
+  await page.getByRole('button',{name:'Assign items'}).click();await page.locator('#orgEntity').selectOption({label:'Book · organized'});
+  await page.locator('#organizationForm [name=folder]').selectOption({label:'Work / Maths'});
+  for(const name of ['Teaching','Fiction','Resources','Insight'])await page.getByRole('checkbox',{name,exact:true}).check();
+  await page.getByRole('button',{name:'Save assignments'}).click();await expect(page.getByText('Assignments saved.')).toBeVisible();
+  await page.getByRole('button',{name:'Close dialog'}).click();
+  for(const label of ['Teaching','Fiction','Work','Work / Maths','Resources','Insight']){await page.locator('#libraryGroup').selectOption({label});await expect(page.getByRole('button',{name:'Read organized'})).toBeVisible();}
+  await page.locator('#libraryGroup').selectOption({label:'Teaching'});await page.getByRole('button',{name:'Second Brain'}).click();await expect(page.locator('#documentGroup option:checked')).toHaveText('Teaching');
+  await page.getByRole('button',{name:'New document'}).click();await page.getByRole('textbox',{name:'Document title'}).fill('Teaching note');await page.getByRole('button',{name:'Save document'}).click();await expect(page.locator('.doc-list-item')).toContainText('Teaching note');
+  await page.locator('#documentGroup').selectOption({label:'Fiction'});await expect(page.locator('.doc-list-item')).toHaveCount(0);await page.locator('#documentGroup').selectOption({label:'Teaching'});await expect(page.locator('.doc-list-item')).toHaveCount(1);
+  await page.getByRole('button',{name:'Thoughts',exact:true}).click();await page.getByRole('button',{name:'New thought'}).click();await page.locator('#thoughtForm [name=title]').fill('Teaching thought');await page.locator('#thoughtForm [name=body]').fill('A teaching idea');await page.getByRole('button',{name:'Save thought'}).click();await expect(page.getByText('Thought saved.')).toBeVisible();await page.getByRole('button',{name:'All thoughts'}).click();await expect(page.locator('.thought-list')).toContainText('Teaching thought');await page.locator('#thoughtGroup').selectOption({label:'Fiction'});await expect(page.locator('.thought-list')).not.toContainText('Teaching thought');await page.getByRole('button',{name:'Close dialog'}).click();
+  await page.getByRole('button',{name:'Library'}).click();await page.getByRole('button',{name:'Backup',exact:true}).click();const dl=page.waitForEvent('download');await page.getByRole('button',{name:'Export full backup'}).click();const download=await dl;
+  const fresh=await browser.newPage({viewport:{width:390,height:844}});await fresh.goto(page.url());await fresh.locator('#restoreInput').setInputFiles(await download.path());await expect(fresh.getByRole('button',{name:'Read organized'})).toBeVisible();
+  await fresh.locator('#libraryGroup').selectOption({label:'Work'});await expect(fresh.getByRole('button',{name:'Read organized'})).toBeVisible();await fresh.getByRole('button',{name:'Second Brain'}).click();await fresh.locator('#documentGroup').selectOption({label:'Teaching'});await expect(fresh.locator('.doc-list-item')).toContainText('Teaching note');await fresh.close();
+});

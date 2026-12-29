@@ -1,3 +1,5 @@
+import {showOrganization,groupOptions} from './organization-workspace.js';
+import {matchesGroup,setEntityGroups} from './organization.js';
 import {showConnections} from './connection-workspace.js';
 import {showThoughts} from './thought-workspace.js';
 import {mountDocuments} from './document-workspace.js';
@@ -36,33 +38,39 @@ function shell(content){
   $('#restoreInput').addEventListener('change',e=>{const f=e.target.files[0];e.target.value='';if(f)restore(f);});
 }
 function brand(){return '<span class="brand-mark" aria-hidden="true">m.</span><span class="wordmark">Marginalia</span>';}
+let activeGroup='';
+function getGroup(){if(activeGroup&&!state.groups?.some(g=>g.id===activeGroup))activeGroup='';return activeGroup;}
+function setGroup(id){activeGroup=state.groups?.some(g=>g.id===id)?id:'';}
 function library(){
   source=null;selection=null;position=null;
-  shell(`<header class="topbar"><a class="brand" href="#library">${brand()}</a><div class="top-actions"><button data-action="documents" class="quiet">Second Brain</button><button data-action="thoughts" class="quiet">Thoughts</button><button data-action="categories" class="quiet">Tab Studio</button><button data-action="backup" class="quiet">Backup</button><button data-action="import" class="primary">＋ Import book</button></div></header>
+  shell(`<header class="topbar"><a class="brand" href="#library">${brand()}</a><div class="top-actions"><button data-action="documents" class="quiet">Second Brain</button><button data-action="thoughts" class="quiet">Thoughts</button><button data-action="organize" class="quiet">Organize</button><button data-action="categories" class="quiet">Tab Studio</button><button data-action="backup" class="quiet">Backup</button><button data-action="import" class="primary">＋ Import book</button></div></header>
   <main class="library"><section class="library-intro"><div><p class="eyebrow">YOUR PERSONAL LIBRARY</p><h1>A place for your thoughts.</h1><p>Read, mark the moments that matter, and return to them anytime.</p></div><div class="library-count"><strong>${state.sources.length}</strong><span> ${state.sources.length===1?'book':'books'} in your library</span></div></section>
   <section id="continue"></section>
-  <section class="collection"><div class="collection-head"><h2>All books</h2><div class="filters"><label class="sr-only" for="search">Search titles</label><input id="search" type="search" placeholder="Search titles…" value="${esc(search)}"><select id="format" aria-label="Filter format"><option value="all">All formats</option><option value="epub">EPUB</option><option value="pdf">PDF</option></select></div></div><div id="books" class="books"></div></section>
+  <section class="collection"><div class="collection-head"><h2>All books</h2><div class="filters"><label class="sr-only" for="libraryGroup">Space or group</label><select id="libraryGroup" aria-label="Space or group"></select><label class="sr-only" for="search">Search titles</label><input id="search" type="search" placeholder="Search titles…" value="${esc(search)}"><select id="format" aria-label="Filter format"><option value="all">All formats</option><option value="epub">EPUB</option><option value="pdf">PDF</option></select></div></div><div id="books" class="books"></div></section>
   <footer class="privacy"><span>◈</span> Your books and notes stay on this device. Browser data can be cleared or evicted and does not sync. <button data-action="backup" class="link">Keep a backup.</button></footer></main>`);
-  $('#format').value=filter;$('#format').onchange=e=>{filter=e.target.value;renderBooks();};$('#search').oninput=e=>{search=e.target.value;renderBooks();};renderBooks();
+  $('#libraryGroup').onchange=e=>{setGroup(e.target.value);renderBooks();};$('#format').value=filter;$('#format').onchange=e=>{filter=e.target.value;renderBooks();};$('#search').oninput=e=>{search=e.target.value;renderBooks();};renderBooks();
 }
 const readLabel=session=>'Read '+(session?.number||1);
 function progressOf(id){return state.progress.find(p=>p.sourceId===id);}
 function cover(s){if(s.cover)return `<div class="book-cover real-cover"><img src="${esc(s.cover)}" alt=""><span class="cover-type">${s.kind.toUpperCase()}</span></div>`;return `<div class="book-cover ${s.kind}"><span class="cover-type">${s.kind.toUpperCase()}</span><strong>${esc(s.title)}</strong><small>${esc(s.author||'Marginalia')}</small><i aria-hidden="true">✦</i></div>`;}
 function renderBooks(){
-  $('.library-count').innerHTML='<strong>'+state.sources.length+'</strong><span> '+(state.sources.length===1?'book':'books')+' in your library</span>';
-  const recent=[...state.sources].sort((a,b)=>(b.lastOpened||'').localeCompare(a.lastOpened||'')).find(s=>s.lastOpened);
+  const active=getGroup(),visible=state.sources.filter(s=>matchesGroup(state,{kind:'book',id:s.id},active));
+  $('#libraryGroup').innerHTML=groupOptions(state,active);
+  $('.library-count').innerHTML='<strong>'+visible.length+'</strong><span> '+(visible.length===1?'book':'books')+(active?' in this view':' in your library')+'</span>';
+  const recent=[...visible].sort((a,b)=>(b.lastOpened||'').localeCompare(a.lastOpened||'')).find(s=>s.lastOpened);
   $('#continue').innerHTML=recent?`<div class="continue-card"><div class="mini-cover">${cover(recent)}</div><div class="continue-text"><p class="eyebrow">CONTINUE READING</p><h2>${esc(recent.title)}</h2><p>${progressOf(recent.id)?.percent!=null?readLabel(activeSession(state,recent.id))+' · '+progressOf(recent.id).percent+'% read':'Pick up where you left off'}</p></div><button class="primary" data-action="open" data-id="${recent.id}">Resume reading →</button></div>`:'';
-  const list=state.sources.filter(s=>s.title.toLowerCase().includes(search.toLowerCase())&&(filter==='all'||s.kind===filter));
-  $('#books').innerHTML=list.length?list.map(s=>{const p=progressOf(s.id);return `<article class="book-card"><button class="cover-button" data-action="open" data-id="${s.id}" aria-label="Read ${esc(s.title)}">${cover(s)}</button><div class="book-info"><button class="book-title" data-action="open" data-id="${s.id}">${esc(s.title)}</button><p>${esc(s.author||s.kind.toUpperCase())}</p><div class="book-progress"><span style="width:${p?.percent||0}%"></span></div><div class="book-meta"><span>${p?.percent!=null?p.percent+'% read':p?'In progress':'Unread'}</span><button class="link danger" data-action="remove" data-id="${s.id}" aria-label="Remove ${esc(s.title)}">Remove</button></div><small>Last opened: ${date(s.lastOpened)}</small>${sessionsFor(state,s.id).length>1?'<small>'+esc(readLabel(activeSession(state,s.id)))+' · '+sessionsFor(state,s.id).length+' reading sessions</small>':''}<button class="link memory-library-link" data-action="memories" data-id="${s.id}" aria-label="Reading memories for ${esc(s.title)}">Reading Memories ↗</button><button class="link memory-library-link" data-action="theories" data-id="${s.id}" aria-label="Theory Tracker for ${esc(s.title)}">Theory Tracker ↗</button></div></article>`;}).join(''):`<div class="empty"><div class="empty-book" aria-hidden="true">▤</div><h3>${state.sources.length?'No matching books':'Your first chapter starts here.'}</h3><p>${state.sources.length?'Try another search or format.':'Import a DRM-free EPUB or PDF from your device.'}</p>${state.sources.length?'':'<button class="primary" data-action="import">Import a book</button>'}</div>`;
+  const list=visible.filter(s=>s.title.toLowerCase().includes(search.toLowerCase())&&(filter==='all'||s.kind===filter));
+  $('#books').innerHTML=list.length?list.map(s=>{const p=progressOf(s.id);return `<article class="book-card"><button class="cover-button" data-action="open" data-id="${s.id}" aria-label="Read ${esc(s.title)}">${cover(s)}</button><div class="book-info"><button class="book-title" data-action="open" data-id="${s.id}">${esc(s.title)}</button><p>${esc(s.author||s.kind.toUpperCase())}</p><div class="book-progress"><span style="width:${p?.percent||0}%"></span></div><div class="book-meta"><span>${p?.percent!=null?p.percent+'% read':p?'In progress':'Unread'}</span><button class="link danger" data-action="remove" data-id="${s.id}" aria-label="Remove ${esc(s.title)}">Remove</button></div><small>Last opened: ${date(s.lastOpened)}</small>${sessionsFor(state,s.id).length>1?'<small>'+esc(readLabel(activeSession(state,s.id)))+' · '+sessionsFor(state,s.id).length+' reading sessions</small>':''}<button class="link memory-library-link" data-action="memories" data-id="${s.id}" aria-label="Reading memories for ${esc(s.title)}">Reading Memories ↗</button><button class="link memory-library-link" data-action="theories" data-id="${s.id}" aria-label="Theory Tracker for ${esc(s.title)}">Theory Tracker ↗</button><button class="link memory-library-link" data-action="organize-book" data-id="${s.id}" aria-label="Organize ${esc(s.title)}">Organize ↗</button></div></article>`;}).join(''):`<div class="empty"><div class="empty-book" aria-hidden="true">▤</div><h3>${state.sources.length?'No matching books':'Your first chapter starts here.'}</h3><p>${state.sources.length?'Try another search, format or group.':'Import a DRM-free EPUB or PDF from your device.'}</p>${state.sources.length?'':'<button class="primary" data-action="import">Import a book</button>'}</div>`;
 }
 async function importBook(file){
+  const group=getGroup();
   await task(async()=>{
     const kind=await detectBook(file,file.name), fp=await fingerprint(file);
     if(state.sources.some(s=>s.fileFingerprint===fp))throw Error('This book is already in your library.');
     const metadata=await inspectBook(file,kind);
     const s={id:uid(),kind,title:metadata.title||file.name.replace(/\.[^.]+$/,''),filename:file.name,fileFingerprint:fp,createdAt:now(),updatedAt:now()};
     if(metadata.author)s.author=metadata.author;if(metadata.cover)s.cover=metadata.cover;
-    await change((st,files)=>addSource(st,files,s,file));renderBooks();message('Book added to your library.');
+    await change((st,files)=>{addSource(st,files,s,file);if(group&&st.groups?.some(g=>g.id===group))setEntityGroups(st,{kind:"book",id:s.id},[group],[],now());});renderBooks();message('Book added to your library.');
   },'Checking and importing your book…');
 }
 function dialog(title,content){
@@ -134,7 +142,7 @@ async function deleteStudioItem(kind,id){
   });if(source)renderAnnotations();studio(kind==='design'?'designs':'sets');
 }
 function backupDialog(){
-  dialog('Your data, yours to keep',`<p>Download a ZIP containing your books, reading sessions, positions, annotations, tabs, categories and Second Brain documents, thoughts, topics and connections including version history. Store it somewhere safe.</p><p>Restoring adds books without overwriting existing data. Duplicate books or conflicting categories cause the entire restore to stop. Use an empty library to restore a complete backup.</p><div class="dialog-actions"><button data-action="restore" class="quiet">Restore ZIP</button><button data-action="export" class="primary">Export full backup</button></div>`);
+  dialog('Your data, yours to keep',`<p>Download a ZIP containing your books, reading sessions, positions, annotations, tabs, categories and Second Brain documents, thoughts, topics, connections and organizational groups including version history. Store it somewhere safe.</p><p>Restoring adds books without overwriting existing data. Duplicate books or conflicting categories cause the entire restore to stop. Use an empty library to restore a complete backup.</p><div class="dialog-actions"><button data-action="restore" class="quiet">Restore ZIP</button><button data-action="export" class="primary">Export full backup</button></div>`);
 }
 async function restore(file){
   await task(async()=>{const backup=await readBackup(file);await change((st,files)=>mergeBackup(st,files,backup));library();message('Backup restored: '+backup.data.sources.length+' books, '+backup.data.annotations.length+' annotations'+(backup.data.documents?.length?', '+backup.data.documents.length+' documents':'')+'.');},'Validating backup and restoring…');
@@ -342,14 +350,24 @@ function annotate(existing,forcePage=false){
     });d.close();clearSelection();renderAnnotations();message('Annotation saved.');}catch(e){error(e);}
   };
 }
+function organizationDialog(entity,onChanged,onNavigate){
+  const refresh=()=>{getGroup();if(onChanged)onChanged();else if($('#libraryGroup'))renderBooks();};
+  showOrganization({getState:()=>state,change,now,error,message,dialog,onChanged:refresh,setView:id=>{setGroup(id);refresh();},openEntity:async e=>{
+    if(e.kind==='thought')thoughtDialog({thoughtId:e.id},refresh,onNavigate);
+    if(e.kind==='topic')networkDialog(e,refresh,onNavigate);
+    if(e.kind==='document'&&(!onNavigate||onNavigate()))await openDocuments(e.id);
+    if(e.kind==='book'&&(!onNavigate||onNavigate()))await openBook(e.id);
+  }},entity);
+}
 function networkDialog(entity,onChanged,onNavigate){
-  showConnections({getState:()=>state,change,now,error,message,dialog,onChanged,openEntity:async e=>{
+  showConnections({getState:()=>state,change,now,error,message,dialog,onChanged,openOrganization:e=>organizationDialog(e,onChanged,onNavigate),openEntity:async e=>{
     if(e.kind==='thought')thoughtDialog({thoughtId:e.id},onChanged,onNavigate);
     if(e.kind==='document'&&(!onNavigate||onNavigate()))await openDocuments(e.id);
   }},entity);
 }
 function thoughtDialog(options={},onChanged,onNavigate){
-  showThoughts({getState:()=>state,change,now,error,message,dialog,onChanged,openConnections:id=>networkDialog({kind:"thought",id},onChanged,onNavigate),jump:async ref=>{
+  onChanged??=()=>{if($('#libraryGroup'))renderBooks();};
+  showThoughts({getState:()=>state,change,now,error,message,dialog,onChanged,getView:getGroup,setView:setGroup,openOrganization:e=>organizationDialog(e,onChanged,onNavigate),openConnections:id=>networkDialog({kind:"thought",id},onChanged,onNavigate),jump:async ref=>{
     if(onNavigate&&!onNavigate())return;
     const a=state.annotations.find(a=>a.id===ref.annotationId);
     if(!reader||source?.id!==ref.sourceId||(a?.sessionId&&activeSession(state,ref.sourceId)?.id!==a.sessionId))await openBook(ref.sourceId,a?.sessionId);
@@ -360,9 +378,9 @@ async function openDocuments(initialDocId){
   if(busy)return;
   ++epoch;reader?.destroy();reader=null;source=null;selection=null;position=null;
   await writeQueue;
-  shell(`<div id="documentWorkspace"><header class="topbar"><button class="brand doc-brand" data-doc="exit">${brand()}</button><div class="top-actions"><button class="quiet" data-doc="thoughts">Thoughts</button><button class="quiet" data-doc="connections">Topics &amp; Connections</button><button class="quiet" data-doc="exit">← Library</button></div></header><main class="doc-workspace"><aside class="doc-sidebar"><div class="doc-sidebar-head"><h1>Second Brain</h1><button class="primary" data-doc="new">＋ New document</button></div><label class="sr-only" for="documentSearch">Search documents</label><input type="search" id="documentSearch" placeholder="Search documents…"><div id="documentList"></div></aside><section id="documentEditor" class="doc-editor" aria-label="Document editor"></section></main></div>`);
+  shell(`<div id="documentWorkspace"><header class="topbar"><button class="brand doc-brand" data-doc="exit">${brand()}</button><div class="top-actions"><button class="quiet" data-doc="thoughts">Thoughts</button><button class="quiet" data-doc="connections">Topics &amp; Connections</button><button class="quiet" data-doc="organize">Organize</button><button class="quiet" data-doc="exit">← Library</button></div></header><main class="doc-workspace"><aside class="doc-sidebar"><div class="doc-sidebar-head"><h1>Second Brain</h1><button class="primary" data-doc="new">＋ New document</button></div><label class="sr-only" for="documentSearch">Search documents</label><input type="search" id="documentSearch" placeholder="Search documents…"><label class="sr-only" for="documentGroup">Space or group</label><select id="documentGroup" aria-label="Space or group"></select><div id="documentList"></div></aside><section id="documentEditor" class="doc-editor" aria-label="Document editor"></section></main></div>`);
   const workspace=$('#documentWorkspace');
-  mountDocuments(workspace,{getState:()=>state,change,now,error,message,onExit:library,initialDocId,openThoughts:(id,refresh,guard)=>thoughtDialog({thoughtId:id},refresh,guard),openConnections:(entity,refresh,guard)=>networkDialog(entity,refresh,guard)});
+  mountDocuments(workspace,{getState:()=>state,change,now,error,message,onExit:library,initialDocId,getView:getGroup,setView:setGroup,openOrganization:(entity,refresh,guard)=>organizationDialog(entity,refresh,guard),openThoughts:(id,refresh,guard)=>thoughtDialog({thoughtId:id},refresh,guard),openConnections:(entity,refresh,guard)=>networkDialog(entity,refresh,guard)});
 }
 async function home(){if(busy)return;++epoch;reader?.destroy();reader=null;await writeQueue;library();}
 app.addEventListener('click',async e=>{
@@ -374,6 +392,8 @@ app.addEventListener('click',async e=>{
       case 'open':await openBook(id);break;
       case 'library':await home();break;
       case 'documents':await openDocuments();break;
+      case 'organize':organizationDialog();break;
+      case 'organize-book':organizationDialog({kind:'book',id});break;
       case 'thoughts':thoughtDialog();break;
       case 'thought-from-note':{const a=state.annotations.find(a=>a.id===id);if(a)thoughtDialog({ref:{sourceId:a.sourceId,annotationId:a.id}});break;}
       case 'remove':{const s=state.sources.find(x=>x.id===id);if(s&&confirm('Remove "'+s.title+'"? Its local book file, reading progress and ALL annotations will be permanently deleted. Export a backup first if you want to keep them.')){await change((st,files)=>removeSource(st,files,id));renderBooks();message('Book removed.');}break;}
