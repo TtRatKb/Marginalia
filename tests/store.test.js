@@ -330,3 +330,36 @@ test('Global search respects earlier reads and deterministic rules apply, sugges
   await db.change(s=>deleteGroup(s,space.id,a));state=await db.read();assert.equal(state.rules.some(r=>r.groupId===space.id),false);assert.equal(state.ruleActions.some(r=>r.groupId===space.id),false);assert.equal(state.documents.length,1);
   db.close();fresh.close();
 });
+
+test('Attachment references, metadata, original bytes and schema 13 are preserved; deletion and invalid restore are atomic',async()=>{
+  const {detectAttachment,attachmentKey,addAttachment,updateAttachment,removeAttachment}=await import('../src/attachments.js');
+  const {documentDraft,makeBlock,saveDocument,deleteDocument}=await import('../src/documents.js');
+  const {saveThought,deleteThought}=await import('../src/thoughts.js');
+  const {searchLocal}=await import('../src/search.js');
+  const db=await openStore(uid()),fresh=await openStore(uid()),a='2026-01-01T10:00:00Z',b='2026-01-02T10:00:00Z';
+  const blob=new Blob([makePdf()],{type:'application/pdf'}),id=uid();
+  assert.equal(await detectAttachment(blob,'notes.pdf'),'pdf');
+  await assert.rejects(detectAttachment(blob,'notes.png'),/mismatched/);
+  await assert.rejects(detectAttachment(new Blob(['<svg/>']),'notes.svg'),/Unsupported/);
+  const item={id,kind:'pdf',title:'Handwritten notes',description:'Original scan',filename:'notes.pdf',size:blob.size,fileFingerprint:await fingerprint(blob),createdAt:a,updatedAt:a};
+  const draft=documentDraft();draft.title='Study plan';draft.blocks=[makeBlock('attachment',id)];
+  const thought={id:uid(),title:'My insight',body:'Remember this',sources:[],attachmentIds:[id]};
+  await db.change((s,f)=>{addAttachment(s,f,item,blob);saveDocument(s,draft,null,a);saveThought(s,thought,null,a);});
+  await assert.rejects(db.change((s,f)=>addAttachment(s,f,{...item,id:uid()},blob)),/already saved/);
+  await db.change(s=>{updateAttachment(s,id,a,{title:'Handwritten notes',description:'Unique diagram'},b);saveDocument(s,{...draft,blocks:[makeBlock()]},a,b);});
+  await assert.rejects(db.change((s,f)=>removeAttachment(s,f,id,b)),/referenced/);
+  await db.change(s=>deleteThought(s,thought.id,a));
+  await assert.rejects(db.change((s,f)=>removeAttachment(s,f,id,b)),/history/);
+  await db.change(s=>saveThought(s,thought,null,a));
+  const state=await db.read();
+  assert.equal(searchLocal(state,'unique diagram',{kind:'attachment'})[0].id,id);
+  assert.equal(searchLocal(state,'unique diagram',{kind:'thought'})[0].id,thought.id);
+  const zipBlob=await exportBackup(db),backup=await readBackup(zipBlob);
+  await fresh.change((s,f)=>mergeBackup(s,f,backup));assert.deepEqual(await fresh.read(),state);
+  assert.equal(await fingerprint(await fresh.file(attachmentKey(id))),item.fileFingerprint);
+  await assert.rejects(fresh.change((s,f)=>mergeBackup(s,f,backup)),/Attachment conflict/);assert.deepEqual(await fresh.read(),state);
+  const bad={schemaVersion:13,exportedAt:a,...structuredClone(state)};bad.thoughts[0].attachmentIds=['missing'];assert.throws(()=>validateManifest(bad),/Invalid/);
+  const zip=await JSZip.loadAsync(await zipBlob.arrayBuffer());zip.file('attachments/'+id,'damaged');await assert.rejects(readBackup(await zip.generateAsync({type:'blob'})),/integrity/);
+  await db.change((s,f)=>{deleteThought(s,thought.id,a);deleteDocument(s,draft.id,b);removeAttachment(s,f,id,b);});
+  assert.equal(await db.file(attachmentKey(id)),undefined);db.close();fresh.close();
+});

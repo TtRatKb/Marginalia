@@ -574,3 +574,27 @@ test('Global search opens saved passages and rules suggest, automatically assign
   await page.getByRole('button',{name:'Library'}).click();await page.getByRole('button',{name:'Backup',exact:true}).click();const dl=page.waitForEvent('download');await page.getByRole('button',{name:'Export full backup'}).click();const download=await dl;
   const fresh=await browser.newPage({viewport:{width:390,height:844}});await fresh.goto(page.url());await fresh.locator('#restoreInput').setInputFiles(await download.path());await expect(fresh.getByRole('button',{name:'Read search-source'})).toBeVisible();await fresh.getByRole('button',{name:'Search all'}).click();await fresh.locator('#globalSearchQuery').fill('Retrieval');await expect(fresh.locator('.search-results')).toContainText('Study thought');await fresh.getByRole('button',{name:'Organization rules'}).click();await fresh.getByRole('button',{name:'History',exact:true}).click();await expect(fresh.locator('.rule-list')).toContainText('Undone');await fresh.close();
 });
+
+test('Local attachments link to documents and thoughts and survive an original-file backup',async({page,browser})=>{
+  await page.goto('./');
+  await page.getByRole('button',{name:'Attachments',exact:true}).click();
+  await page.locator('#attachmentInput').setInputFiles({name:'handwritten.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4v6ABAATBAiA5f0HNAAAAAElFTkSuQmCC','base64')});
+  await expect(page.locator('#attachmentPreview')).toBeVisible();
+  await page.locator('#attachmentForm [name=title]').fill('Handwritten sketch');
+  await page.locator('#attachmentForm [name=description]').fill('Unique diagram');
+  await page.getByRole('button',{name:'Save attachment'}).click();await expect(page.getByText('Attachment saved.')).toBeVisible();
+  const original=page.waitForEvent('download');await page.getByRole('button',{name:'Download original'}).click();expect((await original).suggestedFilename()).toBe('handwritten.png');
+  await page.getByRole('button',{name:'Close dialog'}).click();
+  await page.getByRole('button',{name:'Second Brain'}).click();await page.getByRole('button',{name:'New document'}).click();await page.getByRole('textbox',{name:'Document title'}).fill('Study plan');
+  await page.locator('#addBlockType').selectOption('attachment');await page.getByRole('button',{name:'Add block'}).click();await expect(page.locator('.type-attachment')).toContainText('Handwritten sketch');
+  await page.getByRole('button',{name:'Save document'}).click();await expect(page.getByText('Document saved.')).toBeVisible();
+  await page.getByRole('button',{name:'Open attachment'}).click();await expect(page.locator('#attachmentPreview')).toBeVisible();page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'Delete attachment'}).click();await expect(page.locator('#dialogNotice')).toContainText('referenced');
+  await page.getByRole('button',{name:'Close dialog'}).click();
+  await page.getByRole('button',{name:'Thoughts',exact:true}).click();await page.getByRole('button',{name:'New thought'}).click();await page.locator('#thoughtForm [name=title]').fill('Thought about sketch');await page.locator('#thoughtForm [name=body]').fill('My insight');
+  await page.locator('#thoughtForm [name=attachment]').selectOption({label:'Handwritten sketch'});await page.getByRole('button',{name:'Link attachment',exact:true}).click();await page.getByRole('button',{name:'Handwritten sketch'}).click();await expect(page.locator('#attachmentPreview')).toBeVisible();await page.getByRole('button',{name:'Back to thought'}).click();await expect(page.locator('#thoughtForm [name=body]')).toHaveValue('My insight');
+  await page.getByRole('button',{name:'Save thought'}).click();await expect(page.getByText('Thought saved.')).toBeVisible();await page.getByRole('button',{name:'Close dialog'}).click();
+  await page.getByRole('button',{name:'Library'}).click();await page.getByRole('button',{name:'Backup',exact:true}).click();const dl=page.waitForEvent('download');await page.getByRole('button',{name:'Export full backup'}).click();const download=await dl;
+  const fresh=await browser.newPage({viewport:{width:390,height:844}});await fresh.goto(page.url());await fresh.locator('#restoreInput').setInputFiles(await download.path());await expect(fresh.getByText(/Backup restored:/)).toBeVisible();
+  await fresh.getByRole('button',{name:'Search all'}).click();await fresh.locator('#globalSearchQuery').fill('Unique diagram');await expect(fresh.locator('.search-results')).toContainText('Handwritten sketch');await expect(fresh.locator('.search-results')).toContainText('Thought about sketch');
+  await fresh.locator('#globalSearchKind').selectOption('attachment');await fresh.locator('[data-search-result]').click();await expect(fresh.locator('#attachmentPreview')).toBeVisible();await expect(fresh.locator('#attachmentForm')).toContainText('1 documents (including history) and 1 thoughts');await fresh.close();
+});
