@@ -1,5 +1,6 @@
+import {attachmentText} from './attachments.js';
 import {organizationEntity,groupsFor,groupPath} from './organization.js';
-export const searchKinds=[['book','Books'],['annotation','Annotations'],['document','Documents'],['thought','Thoughts'],['topic','Topics'],['theory','Theories']];
+export const searchKinds=[['book','Books'],['annotation','Annotations'],['document','Documents'],['thought','Thoughts'],['topic','Topics'],['theory','Theories'],['attachment','Attachments']];
 const norm=v=>String(v??'').normalize('NFKC').toLocaleLowerCase().trim();
 const bookOf=(state,id)=>state.sources.find(s=>s.id===id);
 const thoughtOf=(state,id)=>state.thoughts?.find(t=>t.id===id);
@@ -9,8 +10,8 @@ export function entityFields(state,e){
   const r=organizationEntity(state,e);if(!r)return {title:[],text:[],source:[],tag:[],groups:[]};
   const gs=groupNames(state,e),title=[r.title],text=[],source=[];
   if(e.kind==='book'){text.push(r.author,r.filename,r.kind);source.push(r.title,r.author);}
-  if(e.kind==='thought'){text.push(r.body);source.push(...sourcesOf(state,r));}
-  if(e.kind==='document')for(const b of r.blocks){if(b.type==='thought'){const t=thoughtOf(state,b.thoughtId);if(t){text.push(t.title,t.body);source.push(...sourcesOf(state,t));}}else text.push(b.text);}
+  if(e.kind==='thought'){text.push(r.body,...(r.attachmentIds||[]).map(id=>attachmentText(state,id)));source.push(...sourcesOf(state,r));}
+  if(e.kind==='document')for(const b of r.blocks){if(b.type==='thought'){const t=thoughtOf(state,b.thoughtId);if(t){text.push(t.title,t.body);source.push(...sourcesOf(state,t));}}else if(b.type==='attachment')text.push(attachmentText(state,b.attachmentId));else text.push(b.text);}
   if(e.kind==='topic')text.push(r.description);
   return {title,text:text.filter(Boolean),source:source.filter(Boolean),tag:gs.filter(g=>g.kind==='tag').map(g=>g.title),groups:gs.map(g=>groupPath(state,g))};
 }
@@ -30,6 +31,7 @@ export function searchLocal(state,query,{kind='all',includeEarlier=false}={}){
     const e={kind:k,id:r.id},f=entityFields(state,e);
     add({kind:k,id:r.id,title:r.title,detail:k==='book'?r.author||r.kind.toUpperCase():''},[...f.title,...f.text,...f.source,...f.tag,...f.groups]);
   }
+  for(const a of state.attachments||[])add({kind:'attachment',id:a.id,title:a.title,detail:a.kind.toUpperCase()},[a.title,a.filename,a.description,a.kind]);
   for(const a of state.annotations){
     if(!includeEarlier&&!currentRead(state,a.sourceId,a.sessionId))continue;
     const book=bookOf(state,a.sourceId);if(!book)continue;
