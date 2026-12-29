@@ -1,3 +1,6 @@
+import {showSearch} from './search-workspace.js';
+import {showRules} from './rules-workspace.js';
+import {runAutomaticRules} from './organization-rules.js';
 import {showOrganization,groupOptions} from './organization-workspace.js';
 import {matchesGroup,setEntityGroups} from './organization.js';
 import {showConnections} from './connection-workspace.js';
@@ -43,7 +46,7 @@ function getGroup(){if(activeGroup&&!state.groups?.some(g=>g.id===activeGroup))a
 function setGroup(id){activeGroup=state.groups?.some(g=>g.id===id)?id:'';}
 function library(){
   source=null;selection=null;position=null;
-  shell(`<header class="topbar"><a class="brand" href="#library">${brand()}</a><div class="top-actions"><button data-action="documents" class="quiet">Second Brain</button><button data-action="thoughts" class="quiet">Thoughts</button><button data-action="organize" class="quiet">Organize</button><button data-action="categories" class="quiet">Tab Studio</button><button data-action="backup" class="quiet">Backup</button><button data-action="import" class="primary">＋ Import book</button></div></header>
+  shell(`<header class="topbar"><a class="brand" href="#library">${brand()}</a><div class="top-actions"><button data-action="documents" class="quiet">Second Brain</button><button data-action="thoughts" class="quiet">Thoughts</button><button data-action="organize" class="quiet">Organize</button><button data-action="global-search" class="quiet">Search all</button><button data-action="categories" class="quiet">Tab Studio</button><button data-action="backup" class="quiet">Backup</button><button data-action="import" class="primary">＋ Import book</button></div></header>
   <main class="library"><section class="library-intro"><div><p class="eyebrow">YOUR PERSONAL LIBRARY</p><h1>A place for your thoughts.</h1><p>Read, mark the moments that matter, and return to them anytime.</p></div><div class="library-count"><strong>${state.sources.length}</strong><span> ${state.sources.length===1?'book':'books'} in your library</span></div></section>
   <section id="continue"></section>
   <section class="collection"><div class="collection-head"><h2>All books</h2><div class="filters"><label class="sr-only" for="libraryGroup">Space or group</label><select id="libraryGroup" aria-label="Space or group"></select><label class="sr-only" for="search">Search titles</label><input id="search" type="search" placeholder="Search titles…" value="${esc(search)}"><select id="format" aria-label="Filter format"><option value="all">All formats</option><option value="epub">EPUB</option><option value="pdf">PDF</option></select></div></div><div id="books" class="books"></div></section>
@@ -70,7 +73,7 @@ async function importBook(file){
     const metadata=await inspectBook(file,kind);
     const s={id:uid(),kind,title:metadata.title||file.name.replace(/\.[^.]+$/,''),filename:file.name,fileFingerprint:fp,createdAt:now(),updatedAt:now()};
     if(metadata.author)s.author=metadata.author;if(metadata.cover)s.cover=metadata.cover;
-    await change((st,files)=>{addSource(st,files,s,file);if(group&&st.groups?.some(g=>g.id===group))setEntityGroups(st,{kind:"book",id:s.id},[group],[],now());});renderBooks();message('Book added to your library.');
+    await change((st,files)=>{addSource(st,files,s,file);if(group&&st.groups?.some(g=>g.id===group))setEntityGroups(st,{kind:"book",id:s.id},[group],[],now());runAutomaticRules(st,[{kind:"book",id:s.id}],now());});renderBooks();message('Book added to your library.');
   },'Checking and importing your book…');
 }
 function dialog(title,content){
@@ -142,7 +145,7 @@ async function deleteStudioItem(kind,id){
   });if(source)renderAnnotations();studio(kind==='design'?'designs':'sets');
 }
 function backupDialog(){
-  dialog('Your data, yours to keep',`<p>Download a ZIP containing your books, reading sessions, positions, annotations, tabs, categories and Second Brain documents, thoughts, topics, connections and organizational groups including version history. Store it somewhere safe.</p><p>Restoring adds books without overwriting existing data. Duplicate books or conflicting categories cause the entire restore to stop. Use an empty library to restore a complete backup.</p><div class="dialog-actions"><button data-action="restore" class="quiet">Restore ZIP</button><button data-action="export" class="primary">Export full backup</button></div>`);
+  dialog('Your data, yours to keep',`<p>Download a ZIP containing your books, reading sessions, positions, annotations, tabs, categories and Second Brain documents, thoughts, topics, connections and organizational groups and rules including version history. Store it somewhere safe.</p><p>Restoring adds books without overwriting existing data. Duplicate books or conflicting categories cause the entire restore to stop. Use an empty library to restore a complete backup.</p><div class="dialog-actions"><button data-action="restore" class="quiet">Restore ZIP</button><button data-action="export" class="primary">Export full backup</button></div>`);
 }
 async function restore(file){
   await task(async()=>{const backup=await readBackup(file);await change((st,files)=>mergeBackup(st,files,backup));library();message('Backup restored: '+backup.data.sources.length+' books, '+backup.data.annotations.length+' annotations'+(backup.data.documents?.length?', '+backup.data.documents.length+' documents':'')+'.');},'Validating backup and restoring…');
@@ -252,7 +255,7 @@ async function openBook(id,sessionAction){
   const s=state.sources.find(s=>s.id===id),session=activeSession(state,id);
   source=s;position=progressOf(id)?.location;selection=null;let currentChapter;
   shell(`<header class="topbar reader-top"><button data-action="library" class="quiet">← <span>Library</span></button><div class="reader-title"><strong>${esc(s.title)}</strong><small>${esc(s.author||s.kind.toUpperCase())}</small></div><button data-action="toggle-notes" class="quiet">Annotations <span id="noteCount">0</span></button></header>
-  <main class="reading-layout"><section class="reading-main"><div class="reader-tools">${s.kind==='epub'?'<label>Font <select id="font"><option value="80">80%</option><option value="100">100%</option><option value="110">110%</option><option value="125">125%</option><option value="150">150%</option><option value="175">175%</option><option value="200">200%</option></select></label><label>Theme <select id="theme"><option value="warm">Warm</option><option value="light">Light</option><option value="dark">Dark</option></select></label><select id="chapters" aria-label="Chapters" hidden></select>':'<label>Zoom <select id="zoom"><option value="0">Fit width</option><option value=".75">75%</option><option value="1">100%</option><option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option></select></label><button data-action="page-note" class="quiet">＋ Page note / tab</button>'}<button data-action="bookmark" class="quiet" title="Bookmark current location">☆ Bookmark</button><button data-action="memories" data-id="${s.id}" class="quiet" aria-label="Reading memories">Memories</button><button data-action="theories" data-id="${s.id}" class="quiet" aria-label="Theory Tracker">Theories</button><button data-action="sessions" class="quiet" id="sessionButton" aria-label="Reading sessions">${readLabel(session)}${session.completedAt?' · Finished':''} ▾</button></div>
+  <main class="reading-layout"><section class="reading-main"><div class="reader-tools">${s.kind==='epub'?'<label>Font <select id="font"><option value="80">80%</option><option value="100">100%</option><option value="110">110%</option><option value="125">125%</option><option value="150">150%</option><option value="175">175%</option><option value="200">200%</option></select></label><label>Theme <select id="theme"><option value="warm">Warm</option><option value="light">Light</option><option value="dark">Dark</option></select></label><select id="chapters" aria-label="Chapters" hidden></select>':'<label>Zoom <select id="zoom"><option value="0">Fit width</option><option value=".75">75%</option><option value="1">100%</option><option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option></select></label><button data-action="page-note" class="quiet">＋ Page note / tab</button>'}<button data-action="global-search" class="quiet">Search all</button><button data-action="bookmark" class="quiet" title="Bookmark current location">☆ Bookmark</button><button data-action="memories" data-id="${s.id}" class="quiet" aria-label="Reading memories">Memories</button><button data-action="theories" data-id="${s.id}" class="quiet" aria-label="Theory Tracker">Theories</button><button data-action="sessions" class="quiet" id="sessionButton" aria-label="Reading sessions">${readLabel(session)}${session.completedAt?' · Finished':''} ▾</button></div>
   <div class="reader-stage ${s.kind}" id="stage"><div class="loading" id="readerLoading">Opening your book…</div><div id="readerHost" data-theme="${settings.theme}"></div><nav id="tabRail" class="tab-rail" aria-label="Book tabs"></nav></div>
   <div class="reader-footer"><div id="selection" class="selection-bar" hidden><span id="selectionText"></span><button data-action="annotate" class="primary">Annotate selection</button><button class="quiet reaction-quick" data-action="react" aria-label="React to selection">☺ React</button><button class="icon" data-action="clear-selection" aria-label="Clear selection">×</button></div>
   <div class="reader-nav"><button data-action="prev" class="quiet" disabled>← Previous</button><div class="position"><span id="position">Opening…</span>${s.kind==='pdf'?'<form id="page-form" hidden><input id="page-number" type="number" min="1" aria-label="Go to page" required><button class="quiet">Go</button></form>':'<input id="epub-progress" type="range" min="0" max="100" value="0" aria-label="Jump to reading percentage" disabled>'}</div><button data-action="next" class="quiet" disabled>Next →</button></div></div></section>
@@ -350,9 +353,27 @@ function annotate(existing,forcePage=false){
     });d.close();clearSelection();renderAnnotations();message('Annotation saved.');}catch(e){error(e);}
   };
 }
+function rulesDialog(onChanged){
+  showRules({getState:()=>state,change,now,error,message,dialog,onChanged:()=>{if(onChanged)onChanged();else if($('#libraryGroup'))renderBooks();}});
+}
+function searchDialog(onChanged,onNavigate){
+  showSearch({getState:()=>state,dialog,openRules:()=>rulesDialog(onChanged),openResult:async item=>{
+    if(item.kind==='thought'){thoughtDialog({thoughtId:item.id},onChanged,onNavigate);return;}
+    if(item.kind==='topic'){networkDialog({kind:'topic',id:item.id},onChanged,onNavigate);return;}
+    if(onNavigate&&!onNavigate())return;
+    if(item.kind==='document'){await openDocuments(item.id);return;}
+    if(item.kind==='book'){await openBook(item.id);return;}
+    if(item.kind==='annotation'){
+      const a=state.annotations.find(a=>a.id===item.id);if(!a)return;
+      if(!reader||source?.id!==a.sourceId||(a.sessionId&&activeSession(state,a.sourceId)?.id!==a.sessionId))await openBook(a.sourceId,a.sessionId);
+      if(reader&&source?.id===a.sourceId)await runReader(()=>reader.jump(a.anchor,a.textSnippet));return;
+    }
+    if(item.kind==='theory'){if($('#documentWorkspace'))await home();openTheories(item.sourceId,item.sessionId);if(theoryView)editTheory(item.id);}
+  }});
+}
 function organizationDialog(entity,onChanged,onNavigate){
   const refresh=()=>{getGroup();if(onChanged)onChanged();else if($('#libraryGroup'))renderBooks();};
-  showOrganization({getState:()=>state,change,now,error,message,dialog,onChanged:refresh,setView:id=>{setGroup(id);refresh();},openEntity:async e=>{
+  showOrganization({getState:()=>state,change,now,error,message,dialog,onChanged:refresh,openRules:()=>rulesDialog(refresh),setView:id=>{setGroup(id);refresh();},openEntity:async e=>{
     if(e.kind==='thought')thoughtDialog({thoughtId:e.id},refresh,onNavigate);
     if(e.kind==='topic')networkDialog(e,refresh,onNavigate);
     if(e.kind==='document'&&(!onNavigate||onNavigate()))await openDocuments(e.id);
@@ -378,9 +399,9 @@ async function openDocuments(initialDocId){
   if(busy)return;
   ++epoch;reader?.destroy();reader=null;source=null;selection=null;position=null;
   await writeQueue;
-  shell(`<div id="documentWorkspace"><header class="topbar"><button class="brand doc-brand" data-doc="exit">${brand()}</button><div class="top-actions"><button class="quiet" data-doc="thoughts">Thoughts</button><button class="quiet" data-doc="connections">Topics &amp; Connections</button><button class="quiet" data-doc="organize">Organize</button><button class="quiet" data-doc="exit">← Library</button></div></header><main class="doc-workspace"><aside class="doc-sidebar"><div class="doc-sidebar-head"><h1>Second Brain</h1><button class="primary" data-doc="new">＋ New document</button></div><label class="sr-only" for="documentSearch">Search documents</label><input type="search" id="documentSearch" placeholder="Search documents…"><label class="sr-only" for="documentGroup">Space or group</label><select id="documentGroup" aria-label="Space or group"></select><div id="documentList"></div></aside><section id="documentEditor" class="doc-editor" aria-label="Document editor"></section></main></div>`);
+  shell(`<div id="documentWorkspace"><header class="topbar"><button class="brand doc-brand" data-doc="exit">${brand()}</button><div class="top-actions"><button class="quiet" data-doc="thoughts">Thoughts</button><button class="quiet" data-doc="connections">Topics &amp; Connections</button><button class="quiet" data-doc="organize">Organize</button><button class="quiet" data-doc="global-search">Search all</button><button class="quiet" data-doc="exit">← Library</button></div></header><main class="doc-workspace"><aside class="doc-sidebar"><div class="doc-sidebar-head"><h1>Second Brain</h1><button class="primary" data-doc="new">＋ New document</button></div><label class="sr-only" for="documentSearch">Search documents</label><input type="search" id="documentSearch" placeholder="Search documents…"><label class="sr-only" for="documentGroup">Space or group</label><select id="documentGroup" aria-label="Space or group"></select><div id="documentList"></div></aside><section id="documentEditor" class="doc-editor" aria-label="Document editor"></section></main></div>`);
   const workspace=$('#documentWorkspace');
-  mountDocuments(workspace,{getState:()=>state,change,now,error,message,onExit:library,initialDocId,getView:getGroup,setView:setGroup,openOrganization:(entity,refresh,guard)=>organizationDialog(entity,refresh,guard),openThoughts:(id,refresh,guard)=>thoughtDialog({thoughtId:id},refresh,guard),openConnections:(entity,refresh,guard)=>networkDialog(entity,refresh,guard)});
+  mountDocuments(workspace,{getState:()=>state,change,now,error,message,onExit:library,initialDocId,openSearch:(refresh,guard)=>searchDialog(refresh,guard),getView:getGroup,setView:setGroup,openOrganization:(entity,refresh,guard)=>organizationDialog(entity,refresh,guard),openThoughts:(id,refresh,guard)=>thoughtDialog({thoughtId:id},refresh,guard),openConnections:(entity,refresh,guard)=>networkDialog(entity,refresh,guard)});
 }
 async function home(){if(busy)return;++epoch;reader?.destroy();reader=null;await writeQueue;library();}
 app.addEventListener('click',async e=>{
@@ -392,6 +413,7 @@ app.addEventListener('click',async e=>{
       case 'open':await openBook(id);break;
       case 'library':await home();break;
       case 'documents':await openDocuments();break;
+      case 'global-search':searchDialog();break;
       case 'organize':organizationDialog();break;
       case 'organize-book':organizationDialog({kind:'book',id});break;
       case 'thoughts':thoughtDialog();break;

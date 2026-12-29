@@ -1,10 +1,11 @@
+import {runAutomaticRules} from './organization-rules.js';
 import {groupOptions} from './organization-workspace.js';
 import {matchesGroup,setEntityGroups} from './organization.js';
 import {blockTypes,makeBlock,documentDraft,findDocuments,saveDocument,deleteDocument,restoreDocumentRevision} from './documents.js';
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const stamp=v=>new Date(v).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'});
 const label=t=>blockTypes.find(([k])=>k===t)?.[1];
-export function mountDocuments(root,{getState,change,now,error,message,onExit,openThoughts,openConnections,initialDocId,getView,setView,openOrganization}){
+export function mountDocuments(root,{getState,change,now,error,message,onExit,openThoughts,openConnections,initialDocId,getView,setView,openOrganization,openSearch}){
   let draft=null,saved=null,baseline='',query='',writing=false,history=false;
   const list=root.querySelector('#documentList'),editor=root.querySelector('#documentEditor'),search=root.querySelector('#documentSearch');
   const dirty=()=>!!draft&&JSON.stringify(draft)!==baseline;
@@ -66,6 +67,7 @@ export function mountDocuments(root,{getState,change,now,error,message,onExit,op
     const a=btn.dataset.doc,id=btn.dataset.id;
     if(a==='exit'){if(allowLeave()){window.removeEventListener('beforeunload',beforeUnload);onExit();}return;}
     if(a==='thoughts'){showThoughts();return;}
+    if(a==='global-search'){openSearch(draw,()=>{if(!allowLeave())return false;window.removeEventListener('beforeunload',beforeUnload);return true;});return;}
     if(a==='organize'){showOrganization();return;}
     if(a==='document-organize'&&saved){showOrganization({kind:'document',id:saved.id});return;}
     if(a==='connections'){showNetwork();return;}
@@ -76,7 +78,7 @@ export function mountDocuments(root,{getState,change,now,error,message,onExit,op
     if(!draft)return;
     if(a==='save'){
       if(!draft.title.trim()){error(Error('Enter a document title.'));editor.querySelector('[name=title]').focus();return;}
-      await persist(async()=>{let result;await change(s=>{result=saveDocument(s,draft,saved?.updatedAt??null,now());const group=getView();if(!saved&&group&&s.groups?.some(g=>g.id===group))setEntityGroups(s,{kind:'document',id:result.id},[group],[],now());});open(result);message('Document saved.');});return;
+      await persist(async()=>{let result;await change(s=>{result=saveDocument(s,draft,saved?.updatedAt??null,now());const group=getView();if(!saved&&group&&s.groups?.some(g=>g.id===group))setEntityGroups(s,{kind:'document',id:result.id},[group],[],now());runAutomaticRules(s,[{kind:'document',id:result.id}],now());});open(result);message('Document saved.');});return;
     }
     if(a==='delete'){if(!confirm(saved?'Permanently delete this document and its version history?':'Discard this new document?'))return;
       if(!saved){open(null);return;}
@@ -84,7 +86,7 @@ export function mountDocuments(root,{getState,change,now,error,message,onExit,op
     if(a==='history'){history=!history;draw();return;}
     if(a==='restore-version'){if(dirty()){error(Error('Save or discard your unsaved changes before restoring.'));return;}
       if(!confirm('Restore this version? Your current saved version will remain in history.'))return;
-      await persist(async()=>{let result;await change(s=>{result=restoreDocumentRevision(s,saved.id,id,saved.updatedAt,now());});open(result);message('Version restored.');});return;}
+      await persist(async()=>{let result;await change(s=>{result=restoreDocumentRevision(s,saved.id,id,saved.updatedAt,now());runAutomaticRules(s,[{kind:"document",id:result.id}],now());});open(result);message('Version restored.');});return;}
     if(a==='add'){const type=editor.querySelector('#addBlockType').value,b=makeBlock(type,getState().thoughts?.[0]?.id);if(type==='thought'&&!b.thoughtId)return;draft.blocks.push(b);draw();editor.querySelector(`[data-block="${b.id}"] ${type==='thought'?'[data-doc-field=thoughtId]':'textarea'}`)?.focus();return;}
     const i=draft.blocks.findIndex(b=>b.id===btn.closest('[data-block]')?.dataset.block);if(i<0)return;
     if(a==='remove-block')draft.blocks.splice(i,1);

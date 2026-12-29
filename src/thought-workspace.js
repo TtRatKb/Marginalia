@@ -1,3 +1,4 @@
+import {runAutomaticRules} from './organization-rules.js';
 import {groupOptions} from './organization-workspace.js';
 import {matchesGroup,setEntityGroups} from './organization.js';
 import {findThoughts,saveThought,deleteThought,restoreThoughtRevision} from './thoughts.js';
@@ -28,7 +29,7 @@ export function showThoughts({getState,change,now,error,message,dialog,jump,open
     const close=d.querySelector('[data-action=close-dialog]');close.removeAttribute('data-action');close.onclick=()=>{if(leave())d.close();};
     d.oncancel=e=>{if(!leave())e.preventDefault();};
     const persist=async(fn)=>{if(writing)return;writing=true;d.inert=true;try{await fn();}catch(e){error(e);}finally{writing=false;d.inert=false;}};
-    f.onsubmit=async e=>{e.preventDefault();await persist(async()=>{let t;await change(s=>{t=saveThought(s,draft,saved?.updatedAt??null,now());const group=getView();if(!saved&&group&&s.groups?.some(g=>g.id===group))setEntityGroups(s,{kind:'thought',id:t.id},[group],[],now());});onChanged();open(t);message('Thought saved.');});};
+    f.onsubmit=async e=>{e.preventDefault();await persist(async()=>{let t;await change(s=>{t=saveThought(s,draft,saved?.updatedAt??null,now());const group=getView();if(!saved&&group&&s.groups?.some(g=>g.id===group))setEntityGroups(s,{kind:'thought',id:t.id},[group],[],now());runAutomaticRules(s,[{kind:'thought',id:t.id}],now());});onChanged();open(t);message('Thought saved.');});};
     d.onclick=async e=>{const b=e.target.closest('[data-thought]');if(!b||writing)return;const a=b.dataset.thought,id=b.dataset.id;
       if(a==='link'){const r=available.find(r=>key(r)===f.elements.source.value);if(r&&!selected.has(key(r))){draft.sources.push(r);editor();}return;}
       if(a==='unlink'){draft.sources=draft.sources.filter(r=>key(r)!==id);editor();return;}
@@ -36,7 +37,7 @@ export function showThoughts({getState,change,now,error,message,dialog,jump,open
       if(a==='connections'){if(leave())openConnections(saved.id);return;}
       if(a==='back'){if(leave())list();return;}
       if(a==='delete'&&confirm('Permanently delete this thought and its version history?'))await persist(async()=>{await change(s=>deleteThought(s,saved.id,saved.updatedAt));onChanged();list();message('Thought deleted.');});
-      if(a==='restore'){if(changed()){error(Error('Save or discard unsaved changes first.'));return;}if(confirm('Restore previous wording? Current wording will remain in history.'))await persist(async()=>{let t;await change(s=>{t=restoreThoughtRevision(s,saved.id,id,saved.updatedAt,now());});onChanged();open(t);message('Thought version restored.');});}
+      if(a==='restore'){if(changed()){error(Error('Save or discard unsaved changes first.'));return;}if(confirm('Restore previous wording? Current wording will remain in history.'))await persist(async()=>{let t;await change(s=>{t=restoreThoughtRevision(s,saved.id,id,saved.updatedAt,now());runAutomaticRules(s,[{kind:"thought",id:t.id}],now());});onChanged();open(t);message('Thought version restored.');});}
       if(a==='jump'&&leave()){const r=saved.sources.find(r=>key(r)===id);if(r){d.close();await jump(r);}}
     };
   }

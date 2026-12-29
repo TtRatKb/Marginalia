@@ -299,3 +299,34 @@ test('Organization supports nested folders, multiple spaces and tags, stable ass
   await db.change(s=>{deleteGroup(s,spaceB.id,a);deleteThought(s,t.id,a);});state=await db.read();assert.equal(state.documents.length,1);assert.equal(state.memberships.some(m=>m.groupId===spaceB.id||m.entity.id===t.id),false);
   db.close();fresh.close();
 });
+
+test('Global search respects earlier reads and deterministic rules apply, suggest, undo and restore safely',async()=>{
+  const {searchLocal}=await import('../src/search.js');
+  const {saveRule,runAutomaticRules,ruleSuggestions,applyRuleSuggestion,undoRuleAction}=await import('../src/organization-rules.js');
+  const {saveGroup,setEntityGroups,groupsFor,deleteGroup}=await import('../src/organization.js');
+  const {saveThought}=await import('../src/thoughts.js');
+  const {documentDraft,makeBlock,saveDocument}=await import('../src/documents.js');
+  const {ensureReadingSession,startReread}=await import('../src/store.js');
+  const db=await openStore(uid()),fresh=await openStore(uid()),a='2026-01-01T10:00:00Z',b='2026-01-02T10:00:00Z';
+  const blob=new Blob([makePdf()]),sourceId=uid(),annotationId=uid(),book={id:sourceId,kind:'pdf',title:'Learning book',author:'A Teacher',filename:'learning.pdf',fileFingerprint:await fingerprint(blob),createdAt:a,updatedAt:a};
+  const thought={id:uid(),title:'Teaching insight',body:'Practice retrieval daily',sources:[{sourceId,annotationId}]},doc=documentDraft();doc.title='Study plan';doc.blocks=[makeBlock('thought',thought.id)];
+  const tag={id:uid(),kind:'tag',title:'Study'},space={id:uid(),kind:'space',title:'Teaching'},collection={id:uid(),kind:'collection',title:'Ideas'},f1={id:uid(),kind:'folder',title:'One'},f2={id:uid(),kind:'folder',title:'Two'};
+  const d={kind:'document',id:doc.id},t={kind:'thought',id:thought.id};
+  const rule=(name,groupId,entityKind,field,match,term,mode)=>({id:uid(),name,groupId,entityKind,field,match,term,mode,enabled:true});
+  const auto=rule('Study title',space.id,'document','title','exact','Study plan','auto'),suggest=rule('Retrieval',collection.id,'thought','text','contains','retrieval','suggest'),folder1=rule('Folder one',f1.id,'thought','title','exact',thought.title,'auto'),folder2=rule('Folder two',f2.id,'thought','title','exact',thought.title,'auto');
+  await db.change((s,f)=>{addSource(s,f,book,blob);const read=ensureReadingSession(s,sourceId);s.annotations.push({id:annotationId,sourceId,sessionId:read.id,kind:'pageNote',anchor:{version:1,format:'pdf',page:1},body:'Hidden earlier note',createdAt:a,updatedAt:a});startReread(s,sourceId);
+    saveThought(s,thought,null,a);saveDocument(s,doc,null,a);for(const g of [tag,space,collection,f1,f2])saveGroup(s,g,null,a);
+    setEntityGroups(s,d,[tag.id],[],a);for(const r of [auto,suggest,folder1,folder2])saveRule(s,r,null,a);assert.equal(runAutomaticRules(s,undefined,a),1);});
+  let state=await db.read();assert.deepEqual(new Set(groupsFor(state,d)),new Set([tag.id,space.id]));assert.equal(searchLocal(state,'retrieval').filter(x=>x.kind==='document').length,1);assert.equal(searchLocal(state,'study',{kind:'document'}).length,1);
+  assert.equal(searchLocal(state,'hidden earlier').length,0);assert.equal(searchLocal(state,'hidden earlier',{includeEarlier:true})[0].id,annotationId);
+  assert.equal(ruleSuggestions(state).filter(p=>p.ambiguous).length,2);
+  await db.change(s=>{assert.equal(applyRuleSuggestion(s,suggest.id,t,b),true);assert.equal(applyRuleSuggestion(s,folder1.id,t,b),true);});
+  state=await db.read();const action=state.ruleActions.find(a=>a.ruleId===auto.id);
+  await db.change(s=>{undoRuleAction(s,action.id,b);assert.equal(runAutomaticRules(s,undefined,b),0);});
+  state=await db.read();assert.deepEqual(groupsFor(state,d),[tag.id]);assert.equal(state.ruleActions.find(a=>a.id===action.id).undoneAt,b);assert.equal(state.documents[0].blocks[0].thoughtId,thought.id);
+  const backup=await readBackup(await exportBackup(db));await fresh.change((s,f)=>mergeBackup(s,f,backup));assert.deepEqual(await fresh.read(),state);
+  const invalid={schemaVersion:12,exportedAt:a,...structuredClone(state)};invalid.rules[0].groupId='missing';assert.throws(()=>validateManifest(invalid),/Invalid/);
+  await assert.rejects(db.change(s=>saveRule(s,{...auto,id:uid(),match:'contains'},null,b)),/exact matches/);
+  await db.change(s=>deleteGroup(s,space.id,a));state=await db.read();assert.equal(state.rules.some(r=>r.groupId===space.id),false);assert.equal(state.ruleActions.some(r=>r.groupId===space.id),false);assert.equal(state.documents.length,1);
+  db.close();fresh.close();
+});
