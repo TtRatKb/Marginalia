@@ -1,3 +1,4 @@
+import {showRecall} from './recall-workspace.js';
 import {showGarden} from './garden-workspace.js';
 import {showAttachments} from './attachment-workspace.js';
 import {attachmentKey} from './attachments.js';
@@ -148,7 +149,7 @@ async function deleteStudioItem(kind,id){
   });if(source)renderAnnotations();studio(kind==='design'?'designs':'sets');
 }
 function backupDialog(){
-  dialog('Your data, yours to keep',`<p>Download a ZIP containing your books, reading sessions, positions, annotations, tabs, categories and Second Brain documents, thoughts, topics, connections and organizational groups, rules, original attachments, idea statuses and reflections including version history. Store it somewhere safe.</p><p>Restoring adds books without overwriting existing data. Duplicate books or attachments or conflicting categories cause the entire restore to stop. Use an empty library to restore a complete backup.</p><div class="dialog-actions"><button data-action="restore" class="quiet">Restore ZIP</button><button data-action="export" class="primary">Export full backup</button></div>`);
+  dialog('Your data, yours to keep',`<p>Download a ZIP containing your books, reading sessions, positions, annotations, tabs, categories and Second Brain documents, thoughts, topics, connections and organizational groups, rules, original attachments, idea statuses, reflections and learning cards including version history. Store it somewhere safe.</p><p>Restoring adds books without overwriting existing data. Duplicate books or attachments or conflicting categories cause the entire restore to stop. Use an empty library to restore a complete backup.</p><div class="dialog-actions"><button data-action="restore" class="quiet">Restore ZIP</button><button data-action="export" class="primary">Export full backup</button></div>`);
 }
 async function restore(file){
   await task(async()=>{const backup=await readBackup(file);await change((st,files)=>mergeBackup(st,files,backup));library();message('Backup restored: '+backup.data.sources.length+' books, '+backup.data.annotations.length+' annotations'+(backup.data.documents?.length?', '+backup.data.documents.length+' documents':'')+'.');},'Validating backup and restoring…');
@@ -362,11 +363,13 @@ function rulesDialog(onChanged){
 }
 function gardenDialog(onChanged,onNavigate){
   const refresh=()=>{if(onChanged)onChanged();else if($('#libraryGroup'))renderBooks();};
-  showGarden({getState:()=>state,dialog,change,now,error,message,getView:getGroup,setView:setGroup,onChanged:refresh,openEntity:async e=>{
+  const openEntity=async e=>{
     if(e.kind==='thought')thoughtDialog({thoughtId:e.id},refresh,onNavigate);
     if(e.kind==='topic')networkDialog(e,refresh,onNavigate);
     if(e.kind==='document'&&(!onNavigate||onNavigate()))await openDocuments(e.id);
-  }});
+  };
+  const openRecall=entity=>showRecall({getState:()=>state,dialog,change,now,error,message,openEntity,getView:getGroup,onReturn:()=>gardenDialog(onChanged,onNavigate)},entity);
+  showGarden({getState:()=>state,dialog,change,now,error,message,getView:getGroup,setView:setGroup,onChanged:refresh,openEntity,openRecall});
 }
 function attachmentDialog(id,onChanged,onReturn,protectedIds){
   showAttachments({getState:()=>state,change,now,error,message,dialog,readFile:id=>store.file(attachmentKey(id)),fingerprint,onChanged,onReturn,protectedIds},id);

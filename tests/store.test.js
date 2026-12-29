@@ -417,3 +417,38 @@ test('Idea lifecycle is opt-in, keeps original IDs and histories, supports refle
   await db.change(s=>clearIdeaLifecycle(s,entity,lifecycleOf(s,entity).updatedAt));assert.equal(ideaStatus(await db.read(),entity),'captured');await db.change(s=>deleteThought(s,t.id,a));
   assert.equal((await db.read()).thoughts.length,0);db.close();fresh.close();
 });
+
+test('Active recall is opt-in, preserves original ideas and schedules, guards deletion and restores schema 16',async()=>{
+  const {saveRecallCard,reviewRecallCard,pauseRecallCard,deleteRecallCard,recallCardsOf,recallInterval,isRecallDue}=await import('../src/recall.js');
+  const {saveThought,deleteThought}=await import('../src/thoughts.js');
+  const {saveIdeaLifecycle}=await import('../src/idea-lifecycle.js');
+  const db=await openStore(uid()),fresh=await openStore(uid()),a='2026-01-01T10:00:00.000Z',b='2026-01-01T10:10:00.000Z',c='2026-01-02T10:10:00.000Z';
+  const t={id:uid(),title:'Retrieval',body:'Original thought',sources:[]},entity={kind:'thought',id:t.id},id=uid();
+  await db.change(s=>saveThought(s,t,null,a));const original=await db.read();
+  assert.equal(original.recallCards,undefined);assert.equal(recallCardsOf(original).length,0);
+  await db.change(s=>saveRecallCard(s,{id,entity,question:'What is retrieval?',answer:'Remember without prompts'},null,a));
+  let card=(await db.read()).recallCards[0];assert.equal(isRecallDue(card,a),true);
+  await db.change(s=>reviewRecallCard(s,id,1,'again',a));
+  card=(await db.read()).recallCards[0];assert.equal(card.dueAt,b);assert.equal(card.intervalMinutes,10);assert.equal(isRecallDue(card,a),false);
+  await assert.rejects(db.change(s=>reviewRecallCard(s,id,2,'good',a)),/not due/);
+  await assert.rejects(db.change(s=>reviewRecallCard(s,id,1,'good',b)),/changed/);
+  await db.change(s=>reviewRecallCard(s,id,2,'good',b));
+  await db.change(s=>pauseRecallCard(s,id,3,true,b));card=(await db.read()).recallCards[0];
+  assert.equal(card.dueAt,c);assert.equal(isRecallDue(card,c),false);
+  await db.change(s=>pauseRecallCard(s,id,4,false,b));
+  await db.change(s=>saveRecallCard(s,{id,entity,question:'Define retrieval',answer:'Recall from memory'},5,b));
+  card=(await db.read()).recallCards[0];assert.equal(card.id,id);assert.equal(card.dueAt,c);assert.equal(card.reviews.length,2);
+  assert.equal(recallCardsOf(await db.read(),{entity,query:'define memory',now:c,dueOnly:true}).length,1);
+  await db.change(s=>reviewRecallCard(s,id,6,'easy',c));card=(await db.read()).recallCards[0];assert.equal(card.intervalMinutes,4320);
+  assert.equal(recallInterval(0,'hard'),360);assert.equal(recallInterval(365*1440,'easy'),365*1440);
+  assert.deepEqual((await db.read()).thoughts,original.thoughts);
+  await assert.rejects(db.change(s=>deleteThought(s,t.id,a)),/learning cards/);
+  await db.change(s=>saveIdeaLifecycle(s,entity,null,{status:'want-to-try',text:'Try it'},a));
+  const state=await db.read(),backup=await readBackup(await exportBackup(db));
+  await fresh.change((s,f)=>mergeBackup(s,f,backup));assert.deepEqual(await fresh.read(),state);
+  await assert.rejects(fresh.change((s,f)=>mergeBackup(s,f,backup)),/Recall card conflict/i);assert.deepEqual(await fresh.read(),state);
+  const manifest={schemaVersion:16,exportedAt:a,...structuredClone(state)};manifest.recallCards[0].entity.id='missing';assert.throws(()=>validateManifest(manifest),/Invalid/);
+  assert.throws(()=>validateManifest({schemaVersion:15,exportedAt:a,...state}),/Invalid/);
+  await db.change(s=>deleteRecallCard(s,id,7));assert.equal((await db.read()).recallCards.length,0);assert.deepEqual((await db.read()).thoughts,original.thoughts);
+  db.close();fresh.close();
+});

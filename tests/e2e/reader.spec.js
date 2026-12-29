@@ -664,3 +664,23 @@ test('Idea lifecycle status and dated reflections persist, filter, edit and rest
   const fresh=await browser.newPage({viewport:{width:390,height:844}});await fresh.goto('/');await fresh.locator('#restoreInput').setInputFiles(await download.path());await expect(fresh.getByText(/Backup restored:/)).toBeVisible();await fresh.getByRole('button',{name:'Garden',exact:true}).click();await expect(fresh.locator('#gardenItems .idea-status')).toHaveText('Worked');await fresh.getByRole('button',{name:'Reflect on Try retrieval practice'}).click();await expect(fresh.locator('.idea-reflection')).toContainText('It worked with my students');
   fresh.once('dialog',d=>d.accept());await fresh.getByRole('button',{name:'Reset status and reflections…'}).click();await expect(fresh.locator('#ideaStatus')).toHaveValue('captured');await expect(fresh.locator('.idea-reflection')).toHaveCount(0);await fresh.close();
 });
+
+test('Active Recall reveals answers only on request, schedules reviews, preserves source and restores cards',async({page,browser})=>{
+  await page.goto('/');await page.getByRole('button',{name:'Thoughts',exact:true}).click();
+  await page.getByRole('button',{name:'New thought'}).click();await page.locator('#thoughtForm [name=title]').fill('Retrieval practice');await page.locator('#thoughtForm [name=body]').fill('Original idea');
+  await page.getByRole('button',{name:'Save thought'}).click();await page.getByRole('button',{name:'Close dialog'}).click();
+  await page.getByRole('button',{name:'Garden',exact:true}).click();await page.getByRole('button',{name:'Learn from Retrieval practice'}).click();
+  await page.getByRole('button',{name:'New card'}).click();await page.locator('#recallForm [name=question]').fill('What is retrieval?');await page.locator('#recallForm [name=answer]').fill('Recall from memory');
+  await page.locator('#recallForm button[type=submit]').click();await expect(page.locator('.recall-list-card')).toContainText('What is retrieval?');
+  await page.getByRole('button',{name:'Review ready cards'}).click();await expect(page.locator('#recallAnswer')).toBeHidden();
+  await page.getByRole('button',{name:'Skip without changing schedule'}).click();await page.getByRole('button',{name:'Back to learning cards'}).click();await expect(page.getByRole('button',{name:'Review ready cards'})).toBeEnabled();
+  await page.getByRole('button',{name:'Review ready cards'}).click();await page.getByRole('button',{name:'Reveal answer'}).click();await expect(page.locator('#recallAnswer')).toContainText('Recall from memory');
+  await page.locator('[data-rating=good]').click();await expect(page.getByText('Review session complete')).toBeVisible();await page.getByRole('button',{name:'Back to learning cards'}).click();
+  await expect(page.getByRole('button',{name:'Review ready cards'})).toBeDisabled();await expect(page.locator('.recall-list-card')).toContainText('1 reviews');
+  await page.locator('.recall-list-card').getByRole('button',{name:'Edit'}).click();await page.locator('#recallForm [name=question]').fill('Define retrieval');await page.locator('#recallForm button[type=submit]').click();
+  await page.getByRole('button',{name:'Pause',exact:true}).click();await expect(page.locator('.recall-list-card')).toContainText('Paused');await page.getByRole('button',{name:'Resume',exact:true}).click();
+  await expect(page.locator('.recall-list-card')).toContainText('Next review');await page.getByRole('button',{name:'Open source'}).click();await expect(page.locator('#thoughtForm [name=body]')).toHaveValue('Original idea');
+  await page.getByRole('button',{name:'Close dialog'}).click();await page.reload();await page.getByRole('button',{name:'Garden',exact:true}).click();await page.getByRole('button',{name:'Active Recall',exact:true}).click();await expect(page.locator('.recall-list-card')).toContainText('Define retrieval');
+  await page.getByRole('button',{name:'Close dialog'}).click();await page.getByRole('button',{name:'Backup',exact:true}).click();const dl=page.waitForEvent('download');await page.getByRole('button',{name:'Export full backup'}).click();const download=await dl;
+  const fresh=await browser.newPage({viewport:{width:390,height:844}});await fresh.goto('/');await fresh.locator('#restoreInput').setInputFiles(await download.path());await expect(fresh.getByText(/Backup restored:/)).toBeVisible();await fresh.getByRole('button',{name:'Garden',exact:true}).click();await fresh.getByRole('button',{name:'Active Recall',exact:true}).click();await expect(fresh.locator('.recall-list-card')).toContainText('Define retrieval');await expect(fresh.locator('.recall-list-card')).toContainText('1 reviews');await fresh.close();
+});

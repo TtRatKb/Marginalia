@@ -1,3 +1,4 @@
+import {assertRecallDeletable} from './recall.js';
 import {assertIdeaDeletable} from './idea-lifecycle.js';
 import {attachmentOf,attachmentText} from './attachments.js';
 import {clearOrganizationEntity} from './organization.js';
@@ -39,7 +40,7 @@ export function deleteThought(state,thoughtId,expected){
   if(!t||t.updatedAt!==expected)throw Error('This thought changed. Reopen it before deleting.');
   if(state.documents?.some(d=>[d,...d.revisions].some(v=>v.blocks.some(b=>b.thoughtId===thoughtId))))throw Error('This thought is referenced by a document or its history. Remove the referencing document and its history before deleting the thought.');
   assertUnlinked(state,{kind:'thought',id:thoughtId});
-  assertIdeaDeletable(state,{kind:'thought',id:thoughtId});
+  assertIdeaDeletable(state,{kind:'thought',id:thoughtId});assertRecallDeletable(state,{kind:'thought',id:thoughtId});
   clearOrganizationEntity(state,{kind:'thought',id:thoughtId});
   state.thoughts=state.thoughts.filter(t=>t.id!==thoughtId);
 }
