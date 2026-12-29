@@ -684,3 +684,16 @@ test('Active Recall reveals answers only on request, schedules reviews, preserve
   await page.getByRole('button',{name:'Close dialog'}).click();await page.getByRole('button',{name:'Backup',exact:true}).click();const dl=page.waitForEvent('download');await page.getByRole('button',{name:'Export full backup'}).click();const download=await dl;
   const fresh=await browser.newPage({viewport:{width:390,height:844}});await fresh.goto('/');await fresh.locator('#restoreInput').setInputFiles(await download.path());await expect(fresh.getByText(/Backup restored:/)).toBeVisible();await fresh.getByRole('button',{name:'Garden',exact:true}).click();await fresh.getByRole('button',{name:'Active Recall',exact:true}).click();await expect(fresh.locator('.recall-list-card')).toContainText('Define retrieval');await expect(fresh.locator('.recall-list-card')).toContainText('1 reviews');await fresh.close();
 });
+
+test('Empty EPUB import explains the issue and permits retrying a downloaded EPUB with the same filename',async({page})=>{
+  await page.goto('/');
+  const input=page.locator('#bookInput');
+  await input.setInputFiles({name:'garden.epub',mimeType:'application/epub+zip',buffer:Buffer.alloc(0)});
+  await expect(page.locator('#notice')).toContainText('0 bytes');
+  await expect(page.locator('#notice')).toContainText('download it to your device');
+  await expect(page.locator('#books .book-card')).toHaveCount(0);
+  await input.setInputFiles({name:'garden.epub',mimeType:'application/epub+zip',buffer:Buffer.from(await makeEpub())});
+  await expect(page.getByRole('button',{name:'Read Garden of Notes'})).toBeVisible();
+  await page.getByRole('button',{name:'Read Garden of Notes'}).click();
+  await expect(page.frameLocator('#readerHost iframe').locator('#quote')).toBeVisible();
+});

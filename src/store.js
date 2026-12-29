@@ -12,7 +12,7 @@ import JSZip from 'jszip';
 import {validReaction} from './reactions.js';
 import {validTabDesign,validTabSet} from './tab-studio.js';
 
-export const MAX_BOOK = 100 * 1024 * 1024;
+export const MAX_BOOK = 250 * 1024 * 1024;
 export const MAX_BACKUP = 500 * 1024 * 1024;
 export const now = () => new Date().toISOString();
 export const uid = () => crypto.randomUUID();
@@ -55,7 +55,8 @@ export async function fingerprint(blob) {
   return Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('');
 }
 export async function detectBook(blob, filename, checkExtension=true) {
-  if (!blob.size || blob.size>MAX_BOOK) throw Error('Choose a non-empty book up to 100 MB.');
+  if (!blob.size) throw Error('This file is empty (0 bytes). If it is stored in iCloud Drive or another cloud folder, download it to your device and select the downloaded EPUB or PDF.');
+  if (blob.size>MAX_BOOK) throw Error('This book is '+(blob.size/1024/1024).toFixed(1)+' MB. The current limit is '+(MAX_BOOK/1024/1024)+' MB per book.');
   const head=new Uint8Array(await blob.slice(0,1024).arrayBuffer());
   if (new TextDecoder().decode(head).includes('%PDF-')) {
     if(checkExtension && !/\.pdf$/i.test(filename))throw Error('The file contents do not match its extension.');

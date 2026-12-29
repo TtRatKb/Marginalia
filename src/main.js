@@ -29,7 +29,7 @@ function prefs(){try{localStorage.setItem('marginalia.reader',JSON.stringify(set
 function message(text,error=false){
   const area=$('#dialog')?.open?$('#dialogNotice'):$('#notice');if(!area)return;area.textContent=text;area.classList.toggle('error',error);area.hidden=!text;clearTimeout(noticeTimer);if(!error&&text&&!text.endsWith('…'))noticeTimer=setTimeout(()=>{if(area.isConnected)area.hidden=true;},4200);
 }
-function error(e){message(e?.name==='QuotaExceededError'?'Device storage is full. Free space or export a backup before removing books.':e?.message||String(e),true);}
+function error(e){message(e?.name==='QuotaExceededError'?'Device storage is full. Free space or export a backup before removing books.':e?.name==='NotReadableError'?'The browser could not read this file. Download it locally, check that it opens in another reader, and try again.':e?.message||String(e),true);}
 function change(fn){
   const work=writeQueue.then(async()=>{state=await store.change(fn);return state;});
   writeQueue=work.catch(error);return work;
@@ -41,7 +41,7 @@ async function task(fn,label){
 function shell(content){
   app.innerHTML=content+'<div id="notice" role="status" aria-live="polite" hidden></div><dialog id="dialog"></dialog><input type="file" id="bookInput" accept=".epub,.pdf,application/pdf,application/epub+zip" hidden><input type="file" id="restoreInput" accept=".zip,application/zip" hidden>';
   $('#dialog').addEventListener('close',e=>{if(!e.target.open){memoryView=null;theoryView=null;e.target.classList.remove('memory-dialog','theory-dialog');}});
-  $('#bookInput').addEventListener('change',e=>{const f=e.target.files[0];e.target.value='';if(f)importBook(f);});
+  $('#bookInput').addEventListener('change',async e=>{const input=e.target,f=input.files[0];if(!f)return;try{await importBook(f);}finally{input.value='';}});
   $('#restoreInput').addEventListener('change',e=>{const f=e.target.files[0];e.target.value='';if(f)restore(f);});
 }
 function brand(){return '<span class="brand-mark" aria-hidden="true">m.</span><span class="wordmark">Marginalia</span>';}

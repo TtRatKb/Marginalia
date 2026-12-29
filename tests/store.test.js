@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import JSZip from 'jszip';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {openStore,now,uid,fingerprint,detectBook,addSource,removeSource,saveProgress,exportBackup,readBackup,mergeBackup,validateManifest} from '../src/store.js';
+import {openStore,now,uid,fingerprint,detectBook,MAX_BOOK,addSource,removeSource,saveProgress,exportBackup,readBackup,mergeBackup,validateManifest} from '../src/store.js';
 import {makeEpub,makePdf} from './fixtures.js';
 test('Local persistence, independent annotations, categories, complete ZIP restore and atomic duplicate rejection',async()=>{
   const db=await openStore(uid()), blob=new Blob([await makeEpub()]), timestamp=now();
@@ -451,4 +451,14 @@ test('Active recall is opt-in, preserves original ideas and schedules, guards de
   assert.throws(()=>validateManifest({schemaVersion:15,exportedAt:a,...state}),/Invalid/);
   await db.change(s=>deleteRecallCard(s,id,7));assert.equal((await db.read()).recallCards.length,0);assert.deepEqual((await db.read()).thoughts,original.thoughts);
   db.close();fresh.close();
+});
+
+test('EPUB import distinguishes empty files from oversized books and accepts valid local EPUB data',async()=>{
+  await assert.rejects(detectBook(new Blob([]),'empty.epub'),/0 bytes.*download/i);
+  await assert.rejects(detectBook({size:MAX_BOOK+1024*1024},'large.epub'),/251.0 MB.*250 MB/);
+  const local=new Blob([await makeEpub()],{type:'application/epub+zip'});
+  assert.equal(await detectBook(local,'local.epub'),'epub');
+  // Exercise the new size gate without allocating hundreds of MB.
+  const large={size:120*1024*1024,slice:local.slice.bind(local),arrayBuffer:local.arrayBuffer.bind(local)};
+  assert.equal(await detectBook(large,'large.epub'),'epub');
 });
