@@ -217,3 +217,29 @@ test('Second Brain documents preserve stable blocks, history, text search, and s
   await fresh.change(s=>deleteDocument(s,draft.id,c));assert.deepEqual((await fresh.read()).documents,[]);
   db.close();fresh.close();
 });
+
+test('Thoughts preserve canonical embedded content, revisions, source references and v9 backups',async()=>{
+  const {saveThought,deleteThought,restoreThoughtRevision}=await import('../src/thoughts.js');
+  const {documentDraft,makeBlock,saveDocument,findDocuments}=await import('../src/documents.js');
+  const {removeAnnotation}=await import('../src/theories.js');
+  const db=await openStore(uid()),fresh=await openStore(uid()),blob=new Blob([makePdf()]),sourceId=uid(),annotationId=uid(),thoughtId=uid();
+  const a='2026-01-01T10:00:00Z',b='2026-01-02T10:00:00Z',c='2026-01-03T10:00:00Z';
+  const book={id:sourceId,kind:'pdf',title:'Book',filename:'book.pdf',fileFingerprint:await fingerprint(blob),createdAt:a,updatedAt:a};
+  const thought={id:thoughtId,title:'Insight',body:'Original wording',sources:[{sourceId,annotationId}]};
+  const doc=documentDraft();doc.title='Study';doc.blocks=[makeBlock('thought',thoughtId)];
+  await db.change((s,f)=>{addSource(s,f,book,blob);s.annotations.push({id:annotationId,sourceId,kind:'pageNote',anchor:{version:1,format:'pdf',page:1},body:'Source note',createdAt:a,updatedAt:a});saveThought(s,thought,null,a);saveDocument(s,doc,null,a);});
+  await db.change(s=>saveThought(s,{...thought,body:'Revised wording'},a,b));
+  let state=await db.read();assert.equal(findDocuments(state,'revised').length,1);assert.equal(findDocuments(state,'original').length,0);
+  assert.equal(state.documents[0].blocks[0].thoughtId,thoughtId);assert.equal(state.documents[0].blocks[0].text,undefined);
+  await assert.rejects(db.change(s=>removeAnnotation(s,annotationId)),/linked to a thought/);
+  await assert.rejects(db.change((s,f)=>removeSource(s,f,sourceId)),/linked to a thought/);
+  await assert.rejects(db.change(s=>deleteThought(s,thoughtId,b)),/referenced/);
+  await db.change(s=>restoreThoughtRevision(s,thoughtId,state.thoughts[0].revisions[0].id,b,c));
+  state=await db.read();assert.equal(state.thoughts[0].body,'Original wording');assert.equal(state.thoughts[0].revisions.length,2);
+  const backup=await readBackup(await exportBackup(db));await fresh.change((s,f)=>mergeBackup(s,f,backup));assert.deepEqual(await fresh.read(),state);
+  const invalid={schemaVersion:9,exportedAt:a,...structuredClone(state)};invalid.documents[0].blocks[0].thoughtId='unknown';assert.throws(()=>validateManifest(invalid),/Invalid/);
+  const wrongSource={schemaVersion:9,exportedAt:a,...structuredClone(state)};wrongSource.thoughts[0].sources[0].annotationId='unknown';assert.throws(()=>validateManifest(wrongSource),/Invalid/);
+  await db.change(s=>saveDocument(s,{...doc,blocks:[]},a,b));await assert.rejects(db.change(s=>deleteThought(s,thoughtId,c)),/history/);
+  await db.change(s=>saveThought(s,{...thought,sources:[]},c,b));await db.change((s,f)=>removeSource(s,f,sourceId));assert.equal((await db.read()).thoughts.length,1);
+  db.close();fresh.close();
+});

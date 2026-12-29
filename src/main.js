@@ -1,3 +1,4 @@
+import {showThoughts} from './thought-workspace.js';
 import {mountDocuments} from './document-workspace.js';
 import {theoryStatuses,evidenceStances,theoryStatusLabel,evidenceStanceLabel,theoriesFor,evidenceFor,saveTheory,removeTheory,removeAnnotation} from './theories.js';
 import {memoryFilters,isFavourite,toggleFavourite,memoriesFor} from './memories.js';
@@ -36,7 +37,7 @@ function shell(content){
 function brand(){return '<span class="brand-mark" aria-hidden="true">m.</span><span class="wordmark">Marginalia</span>';}
 function library(){
   source=null;selection=null;position=null;
-  shell(`<header class="topbar"><a class="brand" href="#library">${brand()}</a><div class="top-actions"><button data-action="documents" class="quiet">Second Brain</button><button data-action="categories" class="quiet">Tab Studio</button><button data-action="backup" class="quiet">Backup</button><button data-action="import" class="primary">＋ Import book</button></div></header>
+  shell(`<header class="topbar"><a class="brand" href="#library">${brand()}</a><div class="top-actions"><button data-action="documents" class="quiet">Second Brain</button><button data-action="thoughts" class="quiet">Thoughts</button><button data-action="categories" class="quiet">Tab Studio</button><button data-action="backup" class="quiet">Backup</button><button data-action="import" class="primary">＋ Import book</button></div></header>
   <main class="library"><section class="library-intro"><div><p class="eyebrow">YOUR PERSONAL LIBRARY</p><h1>A place for your thoughts.</h1><p>Read, mark the moments that matter, and return to them anytime.</p></div><div class="library-count"><strong>${state.sources.length}</strong><span> ${state.sources.length===1?'book':'books'} in your library</span></div></section>
   <section id="continue"></section>
   <section class="collection"><div class="collection-head"><h2>All books</h2><div class="filters"><label class="sr-only" for="search">Search titles</label><input id="search" type="search" placeholder="Search titles…" value="${esc(search)}"><select id="format" aria-label="Filter format"><option value="all">All formats</option><option value="epub">EPUB</option><option value="pdf">PDF</option></select></div></div><div id="books" class="books"></div></section>
@@ -64,7 +65,7 @@ async function importBook(file){
   },'Checking and importing your book…');
 }
 function dialog(title,content){
-  const d=$('#dialog');if(d.open)d.close();d.classList.remove('memory-dialog','theory-dialog');memoryView=null;theoryView=null;
+  const d=$('#dialog');if(d.open)d.close();d.onclick=null;d.oncancel=null;d.classList.remove('memory-dialog','theory-dialog');memoryView=null;theoryView=null;
   d.innerHTML=`<div class="dialog-head"><h2>${esc(title)}</h2><button class="icon" data-action="close-dialog" aria-label="Close dialog">×</button></div><div id="dialogNotice" role="status" hidden></div>${content}`;d.showModal();return d;
 }
 function tabSwatch(style){
@@ -132,7 +133,7 @@ async function deleteStudioItem(kind,id){
   });if(source)renderAnnotations();studio(kind==='design'?'designs':'sets');
 }
 function backupDialog(){
-  dialog('Your data, yours to keep',`<p>Download a ZIP containing your books, reading sessions, positions, annotations, tabs, categories and Second Brain documents including version history. Store it somewhere safe.</p><p>Restoring adds books without overwriting existing data. Duplicate books or conflicting categories cause the entire restore to stop. Use an empty library to restore a complete backup.</p><div class="dialog-actions"><button data-action="restore" class="quiet">Restore ZIP</button><button data-action="export" class="primary">Export full backup</button></div>`);
+  dialog('Your data, yours to keep',`<p>Download a ZIP containing your books, reading sessions, positions, annotations, tabs, categories and Second Brain documents and thoughts including version history. Store it somewhere safe.</p><p>Restoring adds books without overwriting existing data. Duplicate books or conflicting categories cause the entire restore to stop. Use an empty library to restore a complete backup.</p><div class="dialog-actions"><button data-action="restore" class="quiet">Restore ZIP</button><button data-action="export" class="primary">Export full backup</button></div>`);
 }
 async function restore(file){
   await task(async()=>{const backup=await readBackup(file);await change((st,files)=>mergeBackup(st,files,backup));library();message('Backup restored: '+backup.data.sources.length+' books, '+backup.data.annotations.length+' annotations'+(backup.data.documents?.length?', '+backup.data.documents.length+' documents':'')+'.');},'Validating backup and restoring…');
@@ -298,7 +299,7 @@ function renderAnnotations(refreshReader=true){
   if(selector){selector.innerHTML='<option value="">All categories</option>'+(state.tabSets||[]).map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join('');selector.value=book?.tabSetId||'';}
   $('#tabRail').innerHTML=items.filter(a=>a.kind==='tab').map(a=>{const c=category(a.categoryId),label=(c?.name||'Tab')+(a.sessionId!==current?.id?' ('+readLabel(readById(a.sessionId))+')':'');return `<button class="edge-tab" data-action="jump" data-id="${a.id}" aria-label="Jump to tab: ${esc(label)}" title="${esc(label+': '+(a.textSnippet||a.body||'Saved location'))}">${tabSwatch(tabStyle(c,state.tabDesigns))}</button>`;}).join('');
   const visible=$('#annotationFilter').value==='reaction'?items.filter(a=>a.kind==='reaction'):items;
-  $('#notesList').innerHTML=visible.length?visible.map(a=>`<article class="annotation" style="--annotation-color:${category(a.categoryId)?.color||'#b9a29a'}"><div class="annotation-kind"><span>${a.kind==='reaction'?'<span class="reaction-note-emoji">'+esc(a.emoji)+'</span> '+esc(reactionLabel(a.emoji)):esc(category(a.categoryId)?.name||labels[a.kind])}</span><small>${a.sessionId!==current?.id?esc(readLabel(readById(a.sessionId)))+' · ':''}${a.anchor.format==='pdf'?'Page '+a.anchor.page:date(a.createdAt)}</small></div><button class="annotation-jump" data-action="jump" data-id="${a.id}">${a.textSnippet?'<q>'+esc(a.textSnippet)+'</q>':esc(a.kind==='bookmark'?'Saved location':a.body||'Jump to location')}</button>${a.body&&a.textSnippet?'<p>'+esc(a.body)+'</p>':''}<div class="annotation-actions">${a.sessionId===current?.id?favouriteButton(a)+'<button class="link" data-action="theory-from-note" data-id="'+a.id+'">Link to theory</button>':''}<button class="link" data-action="jump" data-id="${a.id}">Go to location</button>${a.sessionId===current?.id&&['comment','pageNote','tab','reaction'].includes(a.kind)?`<button class="link" data-action="edit-note" data-id="${a.id}">Edit</button>`:''}${a.sessionId===current?.id?`<button class="link danger" data-action="delete-note" data-id="${a.id}">Delete</button>`:''}</div></article>`).join(''):'<div class="notes-empty">'+($('#annotationFilter').value==='reaction'?'No reactions yet. Select a passage to react.':'No annotations yet. Keep something worth remembering.')+'</div>';
+  $('#notesList').innerHTML=visible.length?visible.map(a=>`<article class="annotation" style="--annotation-color:${category(a.categoryId)?.color||'#b9a29a'}"><div class="annotation-kind"><span>${a.kind==='reaction'?'<span class="reaction-note-emoji">'+esc(a.emoji)+'</span> '+esc(reactionLabel(a.emoji)):esc(category(a.categoryId)?.name||labels[a.kind])}</span><small>${a.sessionId!==current?.id?esc(readLabel(readById(a.sessionId)))+' · ':''}${a.anchor.format==='pdf'?'Page '+a.anchor.page:date(a.createdAt)}</small></div><button class="annotation-jump" data-action="jump" data-id="${a.id}">${a.textSnippet?'<q>'+esc(a.textSnippet)+'</q>':esc(a.kind==='bookmark'?'Saved location':a.body||'Jump to location')}</button>${a.body&&a.textSnippet?'<p>'+esc(a.body)+'</p>':''}<div class="annotation-actions">${a.sessionId===current?.id?favouriteButton(a)+'<button class="link" data-action="theory-from-note" data-id="'+a.id+'">Link to theory</button>':''}<button class="link" data-action="thought-from-note" data-id="${a.id}">Create thought</button><button class="link" data-action="jump" data-id="${a.id}">Go to location</button>${a.sessionId===current?.id&&['comment','pageNote','tab','reaction'].includes(a.kind)?`<button class="link" data-action="edit-note" data-id="${a.id}">Edit</button>`:''}${a.sessionId===current?.id?`<button class="link danger" data-action="delete-note" data-id="${a.id}">Delete</button>`:''}</div></article>`).join(''):'<div class="notes-empty">'+($('#annotationFilter').value==='reaction'?'No reactions yet. Select a passage to react.':'No annotations yet. Keep something worth remembering.')+'</div>';
   if(refreshReader!==false)reader?.annotations(items,effective);
 }
 function react(existing){
@@ -340,12 +341,20 @@ function annotate(existing,forcePage=false){
     });d.close();clearSelection();renderAnnotations();message('Annotation saved.');}catch(e){error(e);}
   };
 }
+function thoughtDialog(options={},onChanged,onNavigate){
+  showThoughts({getState:()=>state,change,now,error,message,dialog,onChanged,jump:async ref=>{
+    if(onNavigate&&!onNavigate())return;
+    const a=state.annotations.find(a=>a.id===ref.annotationId);
+    if(!reader||source?.id!==ref.sourceId||(a?.sessionId&&activeSession(state,ref.sourceId)?.id!==a.sessionId))await openBook(ref.sourceId,a?.sessionId);
+    if(a&&reader&&source?.id===ref.sourceId)await runReader(()=>reader.jump(a.anchor,a.textSnippet));
+  }},options);
+}
 async function openDocuments(){
   if(busy)return;
   await writeQueue;
-  shell(`<div id="documentWorkspace"><header class="topbar"><button class="brand doc-brand" data-doc="exit">${brand()}</button><div class="top-actions"><button class="quiet" data-doc="exit">← Library</button></div></header><main class="doc-workspace"><aside class="doc-sidebar"><div class="doc-sidebar-head"><h1>Second Brain</h1><button class="primary" data-doc="new">＋ New document</button></div><label class="sr-only" for="documentSearch">Search documents</label><input type="search" id="documentSearch" placeholder="Search documents…"><div id="documentList"></div></aside><section id="documentEditor" class="doc-editor" aria-label="Document editor"></section></main></div>`);
+  shell(`<div id="documentWorkspace"><header class="topbar"><button class="brand doc-brand" data-doc="exit">${brand()}</button><div class="top-actions"><button class="quiet" data-doc="thoughts">Thoughts</button><button class="quiet" data-doc="exit">← Library</button></div></header><main class="doc-workspace"><aside class="doc-sidebar"><div class="doc-sidebar-head"><h1>Second Brain</h1><button class="primary" data-doc="new">＋ New document</button></div><label class="sr-only" for="documentSearch">Search documents</label><input type="search" id="documentSearch" placeholder="Search documents…"><div id="documentList"></div></aside><section id="documentEditor" class="doc-editor" aria-label="Document editor"></section></main></div>`);
   const workspace=$('#documentWorkspace');
-  mountDocuments(workspace,{getState:()=>state,change,now,error,message,onExit:library});
+  mountDocuments(workspace,{getState:()=>state,change,now,error,message,onExit:library,openThoughts:(id,refresh,guard)=>thoughtDialog({thoughtId:id},refresh,guard)});
 }
 async function home(){if(busy)return;++epoch;reader?.destroy();reader=null;await writeQueue;library();}
 app.addEventListener('click',async e=>{
@@ -357,6 +366,8 @@ app.addEventListener('click',async e=>{
       case 'open':await openBook(id);break;
       case 'library':await home();break;
       case 'documents':await openDocuments();break;
+      case 'thoughts':thoughtDialog();break;
+      case 'thought-from-note':{const a=state.annotations.find(a=>a.id===id);if(a)thoughtDialog({ref:{sourceId:a.sourceId,annotationId:a.id}});break;}
       case 'remove':{const s=state.sources.find(x=>x.id===id);if(s&&confirm('Remove "'+s.title+'"? Its local book file, reading progress and ALL annotations will be permanently deleted. Export a backup first if you want to keep them.')){await change((st,files)=>removeSource(st,files,id));renderBooks();message('Book removed.');}break;}
       case 'backup':backupDialog();break;
       case 'restore':$('#dialog').close();$('#restoreInput').click();break;

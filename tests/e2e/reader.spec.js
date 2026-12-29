@@ -462,3 +462,35 @@ test('Second Brain documents create blocks, reorder, search, restore history and
   await fresh.locator('.doc-list-item').click();fresh.once('dialog',d=>d.accept());await fresh.getByRole('button',{name:'Delete document'}).click();await expect(fresh.getByText('No documents yet.')).toBeVisible();
   await fresh.close();
 });
+
+test('Thoughts link original passages and update embedded documents without copying content',async({page,browser})=>{
+  await page.goto('./');
+  await page.locator('#bookInput').setInputFiles({name:'thought-source.pdf',mimeType:'application/pdf',buffer:Buffer.from(makePdf())});
+  await page.getByRole('button',{name:'Read thought-source'}).click();
+  await expect(page.locator('#position')).toHaveText('Page 1 of 2');
+  await page.getByRole('button',{name:'Page note / tab'}).click();await page.locator('#dialog textarea').fill('Original source note');await page.locator('#dialog button[type=submit]').click();
+  await page.getByRole('button',{name:'Create thought'}).click();
+  await page.locator('#thoughtForm [name=title]').fill('My insight');
+  await page.locator('#thoughtForm [name=body]').fill('Canonical thought');
+  await expect(page.locator('.thought-source')).toContainText('Original source note');
+  await page.getByRole('button',{name:'Save thought'}).click();await expect(page.getByText('Thought saved.')).toBeVisible();
+  await page.getByRole('button',{name:'Close dialog'}).click();
+  await page.getByRole('button',{name:'Library'}).click();
+  await page.getByRole('button',{name:'Second Brain'}).click();
+  await page.getByRole('button',{name:'New document'}).click();await page.getByRole('textbox',{name:'Document title'}).fill('Notebook');
+  await page.locator('#addBlockType').selectOption('thought');await page.getByRole('button',{name:'Add block'}).click();
+  await expect(page.locator('.doc-thought')).toContainText('Canonical thought');
+  await page.getByRole('button',{name:'Save document'}).click();
+  await page.getByRole('button',{name:'Edit thought'}).click();await page.locator('#thoughtForm [name=body]').fill('Updated canonical thought');await page.getByRole('button',{name:'Save thought'}).click();
+  await expect(page.locator('.doc-history')).toContainText('Version history');await page.getByRole('button',{name:'Close dialog'}).click();
+  await expect(page.locator('.doc-thought')).toContainText('Updated canonical thought');
+  await page.getByRole('searchbox',{name:'Search documents'}).fill('Updated canonical');await expect(page.locator('.doc-list-item')).toHaveCount(1);
+  await page.getByRole('button',{name:'Edit thought'}).click();page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'Delete thought'}).click();await expect(page.locator('#dialogNotice')).toContainText('referenced by a document');
+  await page.getByRole('button',{name:/Open thought-source/}).click();await expect(page.locator('.reader-title')).toContainText('thought-source');
+  page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'Delete',exact:true}).click();await expect(page.locator('#notice')).toContainText('linked to a thought');
+  await page.getByRole('button',{name:'Library'}).click();await page.getByRole('button',{name:'Backup',exact:true}).click();
+  const downloadPromise=page.waitForEvent('download');await page.getByRole('button',{name:'Export full backup'}).click();const download=await downloadPromise;
+  const fresh=await browser.newPage({viewport:{width:390,height:844}});await fresh.goto(page.url());await fresh.locator('#restoreInput').setInputFiles(await download.path());await expect(fresh.getByText(/Backup restored:/)).toBeVisible();
+  await fresh.getByRole('button',{name:'Second Brain'}).click();await fresh.locator('.doc-list-item').click();await expect(fresh.locator('.doc-thought')).toContainText('Updated canonical thought');
+  await fresh.close();
+});
