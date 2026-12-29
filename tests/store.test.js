@@ -462,3 +462,20 @@ test('EPUB import distinguishes empty files from oversized books and accepts val
   const large={size:120*1024*1024,slice:local.slice.bind(local),arrayBuffer:local.arrayBuffer.bind(local)};
   assert.equal(await detectBook(large,'large.epub'),'epub');
 });
+
+test('Book ZIP import extracts original EPUB/PDF files, ignores Mac metadata, and supports zipped EPUB packages',async()=>{
+  const {expandBookFile}=await import('../src/book-import.js');
+  const epub=await makeEpub(),pdf=makePdf(),zip=new JSZip();
+  zip.file('Books/garden.epub',epub);zip.file('Books/sample.pdf',pdf);zip.file('__MACOSX/._garden.epub','bad');
+  const collect=async file=>{const out=[];for await(const item of expandBookFile(file))out.push(item);return out;};
+  const items=await collect(new File([await zip.generateAsync({type:'uint8array'})],'books.zip'));
+  assert.deepEqual(items.map(i=>i.file.name),['garden.epub','sample.pdf']);
+  assert.deepEqual(new Uint8Array(await items[0].file.arrayBuffer()),epub);
+  assert.deepEqual(new Uint8Array(await items[1].file.arrayBuffer()),pdf);
+  const wrapped=await collect(new File([epub],'garden.zip'));assert.equal(wrapped[0].file.name,'garden.epub');assert.equal(await detectBook(wrapped[0].file,wrapped[0].file.name),'epub');
+  const pkg=new JSZip(),source=await JSZip.loadAsync(epub);
+  for(const entry of Object.values(source.files))if(!entry.dir)pkg.file('Garden.epub/'+entry.name,await entry.async('uint8array'));
+  const rebuilt=await collect(new File([await pkg.generateAsync({type:'uint8array'})],'package.zip'));assert.equal(rebuilt[0].file.name,'Garden.epub');assert.equal(await detectBook(rebuilt[0].file,rebuilt[0].file.name),'epub');
+  const rebuiltZip=await JSZip.loadAsync(await rebuilt[0].file.arrayBuffer());assert.equal(await rebuiltZip.file('first.xhtml').async('string'),await source.file('first.xhtml').async('string'));
+  const noBooks=new JSZip();noBooks.file('notes.txt','text');await assert.rejects(collect(new File([await noBooks.generateAsync({type:'uint8array'})],'notes.zip')),/No EPUB or PDF/);
+});

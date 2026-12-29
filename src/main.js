@@ -1,3 +1,4 @@
+import {expandBookFile} from './book-import.js';
 import {showRecall} from './recall-workspace.js';
 import {showGarden} from './garden-workspace.js';
 import {showAttachments} from './attachment-workspace.js';
@@ -29,7 +30,8 @@ function prefs(){try{localStorage.setItem('marginalia.reader',JSON.stringify(set
 function message(text,error=false){
   const area=$('#dialog')?.open?$('#dialogNotice'):$('#notice');if(!area)return;area.textContent=text;area.classList.toggle('error',error);area.hidden=!text;clearTimeout(noticeTimer);if(!error&&text&&!text.endsWith('…'))noticeTimer=setTimeout(()=>{if(area.isConnected)area.hidden=true;},4200);
 }
-function error(e){message(e?.name==='QuotaExceededError'?'Device storage is full. Free space or export a backup before removing books.':e?.name==='NotReadableError'?'The browser could not read this file. Download it locally, check that it opens in another reader, and try again.':e?.message||String(e),true);}
+function errorText(e){return e?.name==='QuotaExceededError'?'Device storage is full. Free space or export a backup before removing books.':e?.name==='NotReadableError'?'The browser could not read this file. Download it locally or compress it into a ZIP and try again.':e?.message||String(e);}
+function error(e){message(errorText(e),true);}
 function change(fn){
   const work=writeQueue.then(async()=>{state=await store.change(fn);return state;});
   writeQueue=work.catch(error);return work;
@@ -39,9 +41,9 @@ async function task(fn,label){
   try{await fn();}catch(e){error(e);}finally{busy=false;document.documentElement.classList.remove('busy');}
 }
 function shell(content){
-  app.innerHTML=content+'<div id="notice" role="status" aria-live="polite" hidden></div><dialog id="dialog"></dialog><input type="file" id="bookInput" accept=".epub,.pdf,application/pdf,application/epub+zip" hidden><input type="file" id="restoreInput" accept=".zip,application/zip" hidden>';
+  app.innerHTML=content+'<div id="notice" role="status" aria-live="polite" hidden></div><dialog id="dialog"></dialog><input type="file" id="bookInput" accept=".epub,.pdf,.zip,application/pdf,application/epub+zip,application/zip" multiple hidden><input type="file" id="restoreInput" accept=".zip,application/zip" hidden>';
   $('#dialog').addEventListener('close',e=>{if(!e.target.open){memoryView=null;theoryView=null;e.target.classList.remove('memory-dialog','theory-dialog');}});
-  $('#bookInput').addEventListener('change',async e=>{const input=e.target,f=input.files[0];if(!f)return;try{await importBook(f);}finally{input.value='';}});
+  $('#bookInput').addEventListener('change',async e=>{const input=e.target,files=Array.from(input.files);if(!files.length)return;try{await importBooks(files);}finally{input.value='';}});
   $('#restoreInput').addEventListener('change',e=>{const f=e.target.files[0];e.target.value='';if(f)restore(f);});
 }
 function brand(){return '<span class="brand-mark" aria-hidden="true">m.</span><span class="wordmark">Marginalia</span>';}
@@ -53,6 +55,7 @@ function library(){
   shell(`<header class="topbar"><a class="brand" href="#library">${brand()}</a><div class="top-actions"><button data-action="documents" class="quiet">Second Brain</button><button data-action="garden" class="quiet">Garden</button><button data-action="thoughts" class="quiet">Thoughts</button><button data-action="attachments" class="quiet">Attachments</button><button data-action="organize" class="quiet">Organize</button><button data-action="global-search" class="quiet">Search all</button><button data-action="categories" class="quiet">Tab Studio</button><button data-action="backup" class="quiet">Backup</button><button data-action="import" class="primary">＋ Import book</button></div></header>
   <main class="library"><section class="library-intro"><div><p class="eyebrow">YOUR PERSONAL LIBRARY</p><h1>A place for your thoughts.</h1><p>Read, mark the moments that matter, and return to them anytime.</p></div><div class="library-count"><strong>${state.sources.length}</strong><span> ${state.sources.length===1?'book':'books'} in your library</span></div></section>
   <section id="continue"></section>
+  <button type="button" class="book-drop-zone" id="bookDrop" data-action="import"><span class="book-drop-icon" aria-hidden="true">↓</span><span><strong>Drop EPUB, PDF or ZIP files here</strong><small>or choose files · Multiple books supported</small></span></button><div id="bookImportResults" hidden></div>
   <section class="collection"><div class="collection-head"><h2>All books</h2><div class="filters"><label class="sr-only" for="libraryGroup">Space or group</label><select id="libraryGroup" aria-label="Space or group"></select><label class="sr-only" for="search">Search titles</label><input id="search" type="search" placeholder="Search titles…" value="${esc(search)}"><select id="format" aria-label="Filter format"><option value="all">All formats</option><option value="epub">EPUB</option><option value="pdf">PDF</option></select></div></div><div id="books" class="books"></div></section>
   <footer class="privacy"><span>◈</span> Your books and notes stay on this device. Browser data can be cleared or evicted and does not sync. <button data-action="backup" class="link">Keep a backup.</button></footer></main>`);
   $('#libraryGroup').onchange=e=>{setGroup(e.target.value);renderBooks();};$('#format').value=filter;$('#format').onchange=e=>{filter=e.target.value;renderBooks();};$('#search').oninput=e=>{search=e.target.value;renderBooks();};renderBooks();
@@ -69,17 +72,56 @@ function renderBooks(){
   const list=visible.filter(s=>s.title.toLowerCase().includes(search.toLowerCase())&&(filter==='all'||s.kind===filter));
   $('#books').innerHTML=list.length?list.map(s=>{const p=progressOf(s.id);return `<article class="book-card"><button class="cover-button" data-action="open" data-id="${s.id}" aria-label="Read ${esc(s.title)}">${cover(s)}</button><div class="book-info"><button class="book-title" data-action="open" data-id="${s.id}">${esc(s.title)}</button><p>${esc(s.author||s.kind.toUpperCase())}</p><div class="book-progress"><span style="width:${p?.percent||0}%"></span></div><div class="book-meta"><span>${p?.percent!=null?p.percent+'% read':p?'In progress':'Unread'}</span><button class="link danger" data-action="remove" data-id="${s.id}" aria-label="Remove ${esc(s.title)}">Remove</button></div><small>Last opened: ${date(s.lastOpened)}</small>${sessionsFor(state,s.id).length>1?'<small>'+esc(readLabel(activeSession(state,s.id)))+' · '+sessionsFor(state,s.id).length+' reading sessions</small>':''}<button class="link memory-library-link" data-action="memories" data-id="${s.id}" aria-label="Reading memories for ${esc(s.title)}">Reading Memories ↗</button><button class="link memory-library-link" data-action="theories" data-id="${s.id}" aria-label="Theory Tracker for ${esc(s.title)}">Theory Tracker ↗</button><button class="link memory-library-link" data-action="organize-book" data-id="${s.id}" aria-label="Organize ${esc(s.title)}">Organize ↗</button></div></article>`;}).join(''):`<div class="empty"><div class="empty-book" aria-hidden="true">▤</div><h3>${state.sources.length?'No matching books':'Your first chapter starts here.'}</h3><p>${state.sources.length?'Try another search, format or group.':'Import a DRM-free EPUB or PDF from your device.'}</p>${state.sources.length?'':'<button class="primary" data-action="import">Import a book</button>'}</div>`;
 }
-async function importBook(file){
-  const group=getGroup();
+// Keep each import atomic; a failed book must not block other files in a batch.
+async function importBooks(files){
+  if(!$('#bookDrop')||$('#dialog')?.open)return;
+  if(busy){message('An import is already running. Please wait before adding more files.',true);return;}
+  const group=getGroup(),results=$('#bookImportResults');
+  results.hidden=true;results.replaceChildren();
   await task(async()=>{
-    const kind=await detectBook(file,file.name), fp=await fingerprint(file);
-    if(state.sources.some(s=>s.fileFingerprint===fp))throw Error('This book is already in your library.');
-    const metadata=await inspectBook(file,kind);
-    const s={id:uid(),kind,title:metadata.title||file.name.replace(/\.[^.]+$/,''),filename:file.name,fileFingerprint:fp,createdAt:now(),updatedAt:now()};
-    if(metadata.author)s.author=metadata.author;if(metadata.cover)s.cover=metadata.cover;
-    await change((st,files)=>{addSource(st,files,s,file);if(group&&st.groups?.some(g=>g.id===group))setEntityGroups(st,{kind:"book",id:s.id},[group],[],now());runAutomaticRules(st,[{kind:"book",id:s.id}],now());});renderBooks();message('Book added to your library.');
-  },'Checking and importing your book…');
+    let added=0,failures=[];
+    async function add(file){
+      const kind=await detectBook(file,file.name),fp=await fingerprint(file);
+      if(state.sources.some(s=>s.fileFingerprint===fp))throw Error('This book is already in your library.');
+      const metadata=await inspectBook(file,kind);
+      const s={id:uid(),kind,title:metadata.title||file.name.replace(/\.[^.]+$/,''),filename:file.name,fileFingerprint:fp,createdAt:now(),updatedAt:now()};
+      if(metadata.author)s.author=metadata.author;if(metadata.cover)s.cover=metadata.cover;
+      await change((st,stored)=>{addSource(st,stored,s,file);if(group&&st.groups?.some(g=>g.id===group))setEntityGroups(st,{kind:"book",id:s.id},[group],[],now());runAutomaticRules(st,[{kind:"book",id:s.id}],now());});
+      added++;if($('#libraryGroup'))renderBooks();
+    }
+    for(const input of files){
+      message('Checking '+input.name+'…');
+      try{
+        for await(const candidate of expandBookFile(input)){
+          if(candidate.error){failures.push({name:candidate.name,error:errorText(candidate.error)});continue;}
+          try{await add(candidate.file);}catch(e){failures.push({name:candidate.file.name,error:errorText(e)});}
+        }
+      }catch(e){failures.push({name:input.name,error:errorText(e)});}
+    }
+    if(failures.length){
+      if(results.isConnected){
+        results.hidden=false;
+        results.innerHTML='<strong>'+added+' added · '+failures.length+' not imported</strong><ul>'+failures.map(f=>'<li><strong>'+esc(f.name)+'</strong>: '+esc(f.error)+'</li>').join('')+'</ul>';
+      }
+      message(failures.length===1&&!added?failures[0].error:added+' books added; '+failures.length+' not imported. See import results.',true);
+    }else message(added===1?'Book added to your library.':added+' books added to your library.');
+  },'Checking and importing your books…');
 }
+const fileDrag=e=>Array.from(e.dataTransfer?.types||[]).includes('Files');
+document.addEventListener('dragover',e=>{
+  if(!fileDrag(e))return;e.preventDefault();
+  const zone=$('#bookDrop'),allowed=zone&&!$('#dialog')?.open&&!busy;
+  if(e.dataTransfer)e.dataTransfer.dropEffect=allowed?'copy':'none';
+  zone?.classList.toggle('is-dragging',!!allowed);
+});
+document.addEventListener('dragleave',e=>{if(!e.relatedTarget)$('#bookDrop')?.classList.remove('is-dragging');});
+document.addEventListener('drop',e=>{
+  if(!fileDrag(e))return;e.preventDefault();$('#bookDrop')?.classList.remove('is-dragging');
+  if(!$('#bookDrop')||$('#dialog')?.open)return;
+  const files=Array.from(e.dataTransfer.files||[]);
+  if(!files.length){message('No readable files were dropped. Compress your EPUBs into a ZIP and try again.',true);return;}
+  void importBooks(files);
+});
 function dialog(title,content){
   const d=$('#dialog');if(d.open)d.close();d.onclick=null;d.oncancel=null;d.classList.remove('memory-dialog','theory-dialog');memoryView=null;theoryView=null;
   d.innerHTML=`<div class="dialog-head"><h2>${esc(title)}</h2><button class="icon" data-action="close-dialog" aria-label="Close dialog">×</button></div><div id="dialogNotice" role="status" hidden></div>${content}`;d.showModal();return d;

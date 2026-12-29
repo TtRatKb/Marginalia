@@ -1,3 +1,4 @@
+import JSZip from 'jszip';
 import {test,expect} from '@playwright/test';
 import {makeEpub,makePdf} from '../fixtures.js';
 test('EPUB selection, independent annotations, resume, PDF page note and backup restore',async({page,browser})=>{
@@ -696,4 +697,28 @@ test('Empty EPUB import explains the issue and permits retrying a downloaded EPU
   await expect(page.getByRole('button',{name:'Read Garden of Notes'})).toBeVisible();
   await page.getByRole('button',{name:'Read Garden of Notes'}).click();
   await expect(page.frameLocator('#readerHost iframe').locator('#quote')).toBeVisible();
+});
+
+
+test('Drag-and-drop and multi-file ZIP import retain valid books even when another file fails',async({page})=>{
+  await page.goto('/');
+  const epub=await makeEpub(),pdf=makePdf(),zone=page.locator('#bookDrop');
+  await expect(zone).toBeVisible();
+  const drag=await page.evaluateHandle(({epub,pdf})=>{
+    const dt=new DataTransfer();
+    dt.items.add(new File([new Uint8Array(epub)],'garden.epub',{type:'application/epub+zip'}));
+    dt.items.add(new File([new Uint8Array(pdf)],'sample.pdf',{type:'application/pdf'}));
+    dt.items.add(new File([],'empty.epub',{type:'application/epub+zip'}));return dt;
+  },{epub:Array.from(epub),pdf:Array.from(pdf)});
+  await zone.dispatchEvent('dragover',{dataTransfer:drag});await expect(zone).toHaveClass(/is-dragging/);
+  await zone.dispatchEvent('drop',{dataTransfer:drag});await expect(page.locator('#books .book-card')).toHaveCount(2);
+  await expect(page.locator('#bookImportResults')).toContainText('2 added · 1 not imported');
+  await expect(page.locator('#bookImportResults')).toContainText('0 bytes');await expect(zone).not.toHaveClass(/is-dragging/);
+  const zip=new JSZip();zip.file('folder/garden.epub',epub);zip.file('folder/another.pdf',makePdf({multiline:true}));zip.file('__MACOSX/._garden.epub','ignored');
+  await page.locator('#bookInput').setInputFiles({name:'books.zip',mimeType:'application/zip',buffer:Buffer.from(await zip.generateAsync({type:'uint8array'}))});
+  await expect(page.locator('#books .book-card')).toHaveCount(3);
+  await expect(page.locator('#bookImportResults')).toContainText('1 added · 1 not imported');
+  await expect(page.locator('#bookImportResults')).toContainText('already in your library');
+  await page.reload();await expect(page.locator('#books .book-card')).toHaveCount(3);
+  await page.getByRole('button',{name:'Read Garden of Notes'}).click();await expect(page.frameLocator('#readerHost iframe').locator('#quote')).toBeVisible();
 });

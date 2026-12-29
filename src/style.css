@@ -219,3 +219,11 @@ dialog{max-width:min(620px,calc(100vw - 24px));width:100%;max-height:85dvh;overf
 .recall-ratings small{font-size:.73rem;color:var(--muted)}
 .recall-history{margin-top:12px;color:var(--muted)}.recall-history li{margin:5px 0;font-size:.84rem}
 @media(max-width:500px){.recall-ratings{grid-template-columns:repeat(2,minmax(0,1fr))}.recall-review{padding:14px}}
+
+/* Book import: a modest, always-visible drop target; the full library also accepts files. */
+.book-drop-zone{display:flex;align-items:center;justify-content:center;gap:12px;width:100%;margin:12px 0 24px;padding:18px;border:1px dashed #cdb3b8;border-radius:12px;background:#fffdfa;color:var(--rose-dark);text-align:left;transition:background .15s,border-color .15s}
+.book-drop-zone:hover,.book-drop-zone.is-dragging{background:#f4e4e9;border-color:var(--rose);border-style:solid}
+.book-drop-icon{display:grid;place-items:center;width:34px;height:34px;flex-shrink:0;border-radius:50%;background:#f0e2e5;font-size:1.35rem}
+.book-drop-zone strong,.book-drop-zone small{display:block}.book-drop-zone small{color:var(--muted);font-size:.77rem;margin-top:3px}
+#bookImportResults{margin:-10px 0 24px;padding:14px 16px;border:1px solid var(--border);border-radius:10px;background:var(--paper);font-size:.85rem;overflow-wrap:anywhere}
+#bookImportResults ul{padding-left:20px;margin:8px 0 0}#bookImportResults li+li{margin-top:5px}

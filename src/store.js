@@ -55,7 +55,7 @@ export async function fingerprint(blob) {
   return Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('');
 }
 export async function detectBook(blob, filename, checkExtension=true) {
-  if (!blob.size) throw Error('This file is empty (0 bytes). If it is stored in iCloud Drive or another cloud folder, download it to your device and select the downloaded EPUB or PDF.');
+  if (!blob.size) throw Error('This file is empty (0 bytes). If it is stored in iCloud Drive or another cloud folder, download it to your device and select the downloaded EPUB or PDF. If it still shows 0 bytes, compress the book into a ZIP and import that instead.');
   if (blob.size>MAX_BOOK) throw Error('This book is '+(blob.size/1024/1024).toFixed(1)+' MB. The current limit is '+(MAX_BOOK/1024/1024)+' MB per book.');
   const head=new Uint8Array(await blob.slice(0,1024).arrayBuffer());
   if (new TextDecoder().decode(head).includes('%PDF-')) {
