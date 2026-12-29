@@ -130,3 +130,27 @@ test('Legacy progress and annotations become Read 1, rereads isolate state, and 
   await fresh.change((s,f)=>removeSource(s,f,id));assert.equal((await fresh.read()).readingSessions.length,0);
   db.close();fresh.close();
 });
+
+test('Reading Memories scopes reads, recognises favourite tabs, and round-trips explicit favourites',async()=>{
+  const {memoriesFor,isFavourite,toggleFavourite}=await import('../src/memories.js');
+  const {ensureReadingSession,startReread}=await import('../src/store.js');
+  const db=await openStore(uid()),blob=new Blob([makePdf()]),id=uid(),timestamp=now(),anchor={version:1,format:'pdf',page:1};
+  const source={id,kind:'pdf',title:'Memories',filename:'memories.pdf',fileFingerprint:await fingerprint(blob),createdAt:timestamp,updatedAt:timestamp};
+  const old={id:uid(),sourceId:id,kind:'tab',categoryId:'fiction-favourite',anchor,body:'Favourite moment',createdAt:timestamp,updatedAt:timestamp};
+  const note={id:uid(),sourceId:id,kind:'pageNote',anchor,body:'Personal thought',createdAt:timestamp,updatedAt:timestamp};
+  await db.change((s,f)=>{addSource(s,f,source,blob);s.annotations.push(old,note);});
+  let state=await db.read();assert.equal(memoriesFor(state,id).counts.favourites,1);
+  assert.equal(isFavourite(old),true);
+  await db.change(s=>{toggleFavourite(s,old.id,timestamp);toggleFavourite(s,note.id,timestamp);ensureReadingSession(s,id);startReread(s,id);});
+  state=await db.read();const first=state.readingSessions[0];
+  assert.equal(memoriesFor(state,id).counts.all,0);
+  assert.deepEqual(memoriesFor(state,id,first.id,'favourites').items.map(a=>a.id),[note.id]);
+  assert.equal(memoriesFor(state,id,first.id,'notes').counts.notes,2);
+  assert.equal(memoriesFor(state,id,'unknown'),null);
+  const backup=await readBackup(await exportBackup(db)),fresh=await openStore(uid());
+  await fresh.change((s,f)=>mergeBackup(s,f,backup));assert.deepEqual(await fresh.read(),state);
+  const invalid={schemaVersion:6,exportedAt:timestamp,...structuredClone(state)};invalid.annotations[0].favourite='yes';
+  assert.throws(()=>validateManifest(invalid),/Invalid/);
+  const oldSchema={schemaVersion:5,exportedAt:timestamp,...state};assert.throws(()=>validateManifest(oldSchema),/Invalid/);
+  db.close();fresh.close();
+});

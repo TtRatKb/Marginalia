@@ -146,8 +146,8 @@ function validAnnotation(a,kind,schema){
 }
 function unique(items,key){return items.every(x=>x&&isId(x[key]))&&new Set(items.map(x=>x[key])).size===items.length;}
 export function validateManifest(m) {
-  const fail=()=>{throw Error('Invalid or unsupported backup (expected schema version 1–5).');};
-  if(!m||![1,2,3,4,5].includes(m.schemaVersion)||!isDate(m.exportedAt)||!['sources','progress','tabCategories','annotations'].every(k=>Array.isArray(m[k])))fail();
+  const fail=()=>{throw Error('Invalid or unsupported backup (expected schema version 1–6).');};
+  if(!m||![1,2,3,4,5,6].includes(m.schemaVersion)||!isDate(m.exportedAt)||!['sources','progress','tabCategories','annotations'].every(k=>Array.isArray(m[k])))fail();
   if(!unique(m.sources,'id')||!unique(m.progress,'sourceId')||!unique(m.tabCategories,'id')||!unique(m.annotations,'id'))fail();
   const sources=new Map(m.sources.map(s=>[s.id,s])), cats=new Set(m.tabCategories.map(c=>c.id));
   const studio=m.schemaVersion===3||(m.schemaVersion>=4&&(m.tabDesigns!==undefined||m.tabSets!==undefined));
@@ -161,7 +161,8 @@ export function validateManifest(m) {
   if(m.tabCategories.some(c=>!isStr(c.name)||!color(c.color)||!isDate(c.createdAt)||(c.scope!==undefined&&typeof c.scope!=='string')))fail();
   if(m.progress.some(p=>!sources.has(p.sourceId)||!validLocation(p.location,sources.get(p.sourceId).kind)||!isDate(p.updatedAt)||(p.percent!==undefined&&(!Number.isFinite(p.percent)||p.percent<0||p.percent>100))))fail();
   if(m.annotations.some(a=>!sources.has(a.sourceId)||!validAnnotation(a,sources.get(a.sourceId).kind,m.schemaVersion)||!timestamps(a)|| (a.kind==='tab'&&!cats.has(a.categoryId))|| (a.categoryId!==undefined&&!cats.has(a.categoryId))||['textSnippet','body'].some(k=>a[k]!==undefined&&typeof a[k]!=='string')))fail();
-  const sessionData=m.schemaVersion===5;
+  if(m.annotations.some(a=>a.favourite!==undefined&&(m.schemaVersion<6||typeof a.favourite!=='boolean')))fail();
+  const sessionData=m.schemaVersion===5||(m.schemaVersion===6&&m.readingSessions!==undefined);
   if(sessionData){
     if(!Array.isArray(m.readingSessions)||!unique(m.readingSessions,'id'))fail();
     const byId=new Map(m.readingSessions.map(s=>[s.id,s])),numbers=new Set();
@@ -185,7 +186,7 @@ export function validateManifest(m) {
 }
 export async function exportBackup(store) {
   const {state,files}=await store.snapshot();
-  const manifest={schemaVersion:state.readingSessions?5:state.annotations.some(a=>a.kind==='reaction')?4:state.tabDesigns||state.tabSets?3:2,exportedAt:now(),...state};
+  const manifest={schemaVersion:state.annotations.some(a=>a.favourite!==undefined)?6:state.readingSessions?5:state.annotations.some(a=>a.kind==='reaction')?4:state.tabDesigns||state.tabSets?3:2,exportedAt:now(),...state};
   validateManifest(manifest);
   const zip=new JSZip();zip.file('manifest.json',JSON.stringify(manifest,null,2));
   for(const s of state.sources){const blob=files.get(s.id);if(!blob)throw Error('Missing local book: '+s.title);zip.file('books/'+s.id,await blob.arrayBuffer());}
