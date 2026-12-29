@@ -59,3 +59,15 @@ dialog{max-width:min(620px,calc(100vw - 24px));width:100%;max-height:85dvh;overf
 .reaction-marker:hover,.reaction-marker:focus-visible{outline:2px solid #a34a6c;outline-offset:1px}
 .selection-bar .reaction-quick{white-space:nowrap;font-size:.8rem;padding:8px}
 @media(max-width:600px){.selection-bar{gap:4px}.selection-bar .reaction-quick{font-size:.7rem;padding:7px 5px}.reaction-picker{grid-template-columns:repeat(4,minmax(0,1fr))}}
+/* Reading history and spoiler-conscious reread overlays. */
+.session-list{display:grid;gap:12px;margin:12px 0}
+.session-card{border:1px solid var(--border);border-radius:12px;background:#fffaf6;padding:14px;display:grid;gap:10px}
+.session-card.current-session{border-color:#b96a82;background:#fbf0f2}
+.session-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.session-status{font-size:.77rem;color:#76545f}
+.session-details{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:.78rem;color:var(--muted)}
+.session-actions{display:flex;gap:8px;flex-wrap:wrap}
+.session-actions button{font-size:.81rem;padding:8px 12px}
+.earlier-reads{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:4px 8px;padding:10px 0;font-size:.8rem;color:#5d4548}
+.earlier-reads input{accent-color:#a34a6c;min-width:16px;min-height:16px}
+.earlier-reads small{grid-column:2;font-size:.72rem;color:var(--muted)}

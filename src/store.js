@@ -71,12 +71,60 @@ export function removeSource(state,files,id) {
   state.sources=state.sources.filter(s=>s.id!==id);
   state.progress=state.progress.filter(s=>s.sourceId!==id);
   state.annotations=state.annotations.filter(s=>s.sourceId!==id);
+  if(state.readingSessions)state.readingSessions=state.readingSessions.filter(s=>s.sourceId!==id);
   files.delete(id);
 }
-export function saveProgress(state,sourceId,location,percent) {
+export function sessionsFor(state,sourceId){
+  return (state.readingSessions||[]).filter(s=>s.sourceId===sourceId).sort((a,b)=>a.number-b.number);
+}
+export function activeSession(state,sourceId){
+  const book=state.sources.find(s=>s.id===sourceId);
+  return state.readingSessions?.find(s=>s.sourceId===sourceId&&s.id===book?.activeSessionId);
+}
+export function ensureReadingSession(state,sourceId){
+  const book=state.sources.find(s=>s.id===sourceId);if(!book)throw Error('Book no longer exists.');
+  const existing=activeSession(state,sourceId);if(existing)return existing;
+  if(sessionsFor(state,sourceId).length)throw Error('Active reading session is missing.');
+  const progress=state.progress.find(p=>p.sourceId===sourceId);
+  const startedAt=book.createdAt||now(),session={id:uid(),sourceId,number:1,startedAt,updatedAt:now(),...(progress?{progress:structuredClone(progress)}:{})};
+  state.readingSessions??=[];state.readingSessions.push(session);book.activeSessionId=session.id;
+  for(const a of state.annotations)if(a.sourceId===sourceId)a.sessionId=session.id;
+  return session;
+}
+export function selectReadingSession(state,sourceId,sessionId){
+  const book=state.sources.find(s=>s.id===sourceId),session=state.readingSessions?.find(s=>s.id===sessionId&&s.sourceId===sourceId);
+  if(!book||!session)throw Error('Reading session no longer exists.');
+  book.activeSessionId=session.id;
+  state.progress=state.progress.filter(p=>p.sourceId!==sourceId);
+  if(session.progress)state.progress.push(structuredClone(session.progress));
+  return session;
+}
+export function startReread(state,sourceId){
+  ensureReadingSession(state,sourceId);
+  const number=Math.max(...sessionsFor(state,sourceId).map(s=>s.number))+1;
+  const session={id:uid(),sourceId,number,startedAt:now(),updatedAt:now()};
+  state.readingSessions.push(session);return selectReadingSession(state,sourceId,session.id);
+}
+export function setSessionFinished(state,sourceId,sessionId,finished){
+  const session=state.readingSessions?.find(s=>s.id===sessionId&&s.sourceId===sourceId);
+  if(!session)throw Error('Reading session no longer exists.');
+  if(finished)session.completedAt=now();else delete session.completedAt;
+  session.updatedAt=now();
+}
+export function sessionAnnotations(state,sourceId,includeEarlier=false){
+  const current=activeSession(state,sourceId);
+  if(!current)return state.annotations.filter(a=>a.sourceId===sourceId);
+  const ids=new Set([current.id,...(includeEarlier?sessionsFor(state,sourceId).filter(s=>s.number<current.number).map(s=>s.id):[])]);
+  return state.annotations.filter(a=>a.sourceId===sourceId&&ids.has(a.sessionId));
+}
+export function saveProgress(state,sourceId,location,percent,sessionId){
   if(!state.sources.some(s=>s.id===sourceId))return;
+  const session=activeSession(state,sourceId);
+  // A late relocation from the previously open reader must never overwrite a reread.
+  if(sessionId!==undefined&&session?.id!==sessionId)return;
   const item={sourceId,location,percent,updatedAt:now()};
   state.progress=state.progress.filter(p=>p.sourceId!==sourceId);state.progress.push(item);
+  if(session){session.progress=structuredClone(item);session.updatedAt=item.updatedAt;}
 }
 const isStr=v=>typeof v==='string'&&v.length>0;
 const isDate=v=>isStr(v)&&Number.isFinite(Date.parse(v));
@@ -98,11 +146,11 @@ function validAnnotation(a,kind,schema){
 }
 function unique(items,key){return items.every(x=>x&&isId(x[key]))&&new Set(items.map(x=>x[key])).size===items.length;}
 export function validateManifest(m) {
-  const fail=()=>{throw Error('Invalid or unsupported backup (expected schema version 1, 2, 3 or 4).');};
-  if(!m||![1,2,3,4].includes(m.schemaVersion)||!isDate(m.exportedAt)||!['sources','progress','tabCategories','annotations'].every(k=>Array.isArray(m[k])))fail();
+  const fail=()=>{throw Error('Invalid or unsupported backup (expected schema version 1–5).');};
+  if(!m||![1,2,3,4,5].includes(m.schemaVersion)||!isDate(m.exportedAt)||!['sources','progress','tabCategories','annotations'].every(k=>Array.isArray(m[k])))fail();
   if(!unique(m.sources,'id')||!unique(m.progress,'sourceId')||!unique(m.tabCategories,'id')||!unique(m.annotations,'id'))fail();
   const sources=new Map(m.sources.map(s=>[s.id,s])), cats=new Set(m.tabCategories.map(c=>c.id));
-  const studio=m.schemaVersion===3||(m.schemaVersion===4&&(m.tabDesigns!==undefined||m.tabSets!==undefined));
+  const studio=m.schemaVersion===3||(m.schemaVersion>=4&&(m.tabDesigns!==undefined||m.tabSets!==undefined));
   if(studio&&(!Array.isArray(m.tabDesigns)||!Array.isArray(m.tabSets)||!unique(m.tabDesigns,'id')||!unique(m.tabSets,'id')||m.tabDesigns.some(d=>!validTabDesign(d)||!isDate(d.createdAt))||m.tabSets.some(s=>!validTabSet(s,cats)||!isDate(s.createdAt))))fail();
   if(!studio&&(m.tabDesigns!==undefined||m.tabSets!==undefined))fail();
   const designs=new Set((m.tabDesigns||[]).map(d=>d.id)),sets=new Set((m.tabSets||[]).map(s=>s.id));
@@ -113,11 +161,31 @@ export function validateManifest(m) {
   if(m.tabCategories.some(c=>!isStr(c.name)||!color(c.color)||!isDate(c.createdAt)||(c.scope!==undefined&&typeof c.scope!=='string')))fail();
   if(m.progress.some(p=>!sources.has(p.sourceId)||!validLocation(p.location,sources.get(p.sourceId).kind)||!isDate(p.updatedAt)||(p.percent!==undefined&&(!Number.isFinite(p.percent)||p.percent<0||p.percent>100))))fail();
   if(m.annotations.some(a=>!sources.has(a.sourceId)||!validAnnotation(a,sources.get(a.sourceId).kind,m.schemaVersion)||!timestamps(a)|| (a.kind==='tab'&&!cats.has(a.categoryId))|| (a.categoryId!==undefined&&!cats.has(a.categoryId))||['textSnippet','body'].some(k=>a[k]!==undefined&&typeof a[k]!=='string')))fail();
-  return Object.fromEntries(['sources','progress','tabCategories','annotations',...(studio?['tabDesigns','tabSets']:[])].map(k=>[k,m[k]]));
+  const sessionData=m.schemaVersion===5;
+  if(sessionData){
+    if(!Array.isArray(m.readingSessions)||!unique(m.readingSessions,'id'))fail();
+    const byId=new Map(m.readingSessions.map(s=>[s.id,s])),numbers=new Set();
+    for(const s of m.readingSessions){
+      const book=sources.get(s.sourceId),key=s.sourceId+':'+s.number;
+      if(!book||!Number.isSafeInteger(s.number)||s.number<1||numbers.has(key)||!isDate(s.startedAt)||!isDate(s.updatedAt)||(s.completedAt!==undefined&&!isDate(s.completedAt)))fail();
+      numbers.add(key);
+      if(s.progress!==undefined&&(!s.progress||s.progress.sourceId!==s.sourceId||!validLocation(s.progress.location,book.kind)||!isDate(s.progress.updatedAt)||(s.progress.percent!==undefined&&(!Number.isFinite(s.progress.percent)||s.progress.percent<0||s.progress.percent>100))))fail();
+    }
+    const sessionSources=new Set(m.readingSessions.map(s=>s.sourceId));
+    for(const book of m.sources){
+      const active=byId.get(book.activeSessionId),p=m.progress.find(p=>p.sourceId===book.id);
+      if(sessionSources.has(book.id)){
+        if(!active||active.sourceId!==book.id||Boolean(p)!==Boolean(active.progress))fail();
+        if(p&&(p.updatedAt!==active.progress.updatedAt||p.percent!==active.progress.percent||(book.kind==='epub'?p.location.cfi!==active.progress.location.cfi:p.location.page!==active.progress.location.page)))fail();
+      }else if(book.activeSessionId!==undefined)fail();
+    }
+    if(m.annotations.some(a=>sessionSources.has(a.sourceId)?byId.get(a.sessionId)?.sourceId!==a.sourceId:a.sessionId!==undefined))fail();
+  }else if(m.readingSessions!==undefined||m.sources.some(s=>s.activeSessionId!==undefined)||m.annotations.some(a=>a.sessionId!==undefined))fail();
+  return Object.fromEntries(['sources','progress','tabCategories','annotations',...(studio?['tabDesigns','tabSets']:[]),...(sessionData?['readingSessions']:[])].map(k=>[k,m[k]]));
 }
 export async function exportBackup(store) {
   const {state,files}=await store.snapshot();
-  const manifest={schemaVersion:state.annotations.some(a=>a.kind==='reaction')?4:state.tabDesigns||state.tabSets?3:2,exportedAt:now(),...state};
+  const manifest={schemaVersion:state.readingSessions?5:state.annotations.some(a=>a.kind==='reaction')?4:state.tabDesigns||state.tabSets?3:2,exportedAt:now(),...state};
   validateManifest(manifest);
   const zip=new JSZip();zip.file('manifest.json',JSON.stringify(manifest,null,2));
   for(const s of state.sources){const blob=files.get(s.id);if(!blob)throw Error('Missing local book: '+s.title);zip.file('books/'+s.id,await blob.arrayBuffer());}
@@ -141,6 +209,7 @@ export async function readBackup(blob) {
 export function mergeBackup(state,files,backup) {
   const {data,files:incoming}=backup;
   if(data.sources.some(s=>state.sources.some(old=>old.id===s.id||old.fileFingerprint===s.fileFingerprint)))throw Error('Backup contains a book already in this library. Nothing was restored.');
+  if(data.readingSessions?.some(s=>state.readingSessions?.some(old=>old.id===s.id)))throw Error('Reading session ID conflict. Nothing was restored.');
   if(data.annotations.some(a=>state.annotations.some(old=>old.id===a.id)))throw Error('Annotation ID conflict. Nothing was restored.');
   const pristine=!state.sources.length&&!state.annotations.length&&!state.tabDesigns?.length&&!state.tabSets?.length&&state.tabCategories.every(c=>defaults().tabCategories.some(d=>d.id===c.id&&d.name===c.name&&d.color===c.color&&d.scope===c.scope&&!c.designId));
   for(const c of data.tabCategories){
@@ -163,4 +232,5 @@ export function mergeBackup(state,files,backup) {
   else for(const c of data.tabCategories)if(!state.tabCategories.some(x=>x.id===c.id))state.tabCategories.push(c);
   for(const s of data.sources)addSource(state,files,s,incoming.get(s.id));
   state.progress.push(...data.progress);state.annotations.push(...data.annotations);
+  if(data.readingSessions){state.readingSessions??=[];state.readingSessions.push(...data.readingSessions);}
 }

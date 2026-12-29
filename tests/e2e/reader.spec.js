@@ -271,3 +271,68 @@ test('Private EPUB and PDF reactions coexist with highlights, group, edit and re
   await expect(fresh.locator('.epub-reaction-marker')).toHaveText('❤️');await expect(fresh.locator('[ref="marginalia-mark"]')).toHaveCount(1);
   await fresh.close();
 });
+
+test('Rereads keep independent progress and annotations, hide earlier reads, and restore sessions',async({page,browser})=>{
+  await page.goto('/');
+  await page.locator('#bookInput').setInputFiles({name:'reread.pdf',mimeType:'application/pdf',buffer:Buffer.from(makePdf())});
+  await page.getByRole('button',{name:'Read reread'}).click();
+  await expect(page.locator('#position')).toHaveText('Page 1 of 2');
+  await page.getByRole('button',{name:'Next'}).click();await expect(page.locator('#position')).toHaveText('Page 2 of 2');
+  await page.getByRole('button',{name:'Page note / tab'}).click();await page.locator('[name=kind]').selectOption('tab');
+  await page.locator('[name=body]').fill('First read spoiler');await page.getByRole('button',{name:'Save annotation'}).click();
+  await expect(page.locator('#dialog')).not.toBeVisible();await expect(page.locator('.edge-tab')).toHaveCount(1);
+  await page.getByRole('button',{name:'Reading sessions'}).click();await page.getByRole('button',{name:'Mark finished'}).click();
+  await expect(page.locator('.session-status')).toContainText('Finished');
+  await page.getByRole('button',{name:'Start new read'}).click();
+  await expect(page.locator('#sessionButton')).toContainText('Read 2');await expect(page.locator('#position')).toHaveText('Page 1 of 2');
+  await expect(page.locator('.edge-tab')).toHaveCount(0);await expect(page.locator('.annotation')).toHaveCount(0);
+  await expect(page.locator('#earlierReads')).not.toBeChecked();
+  await page.getByRole('button',{name:'Page note / tab'}).click();
+  await page.locator('[name=body]').fill('Fresh reread thought');await page.getByRole('button',{name:'Save annotation'}).click();
+  await expect(page.locator('#dialog')).not.toBeVisible();await expect(page.locator('.annotation')).toHaveCount(1);
+  await page.locator('#earlierReads').check();await expect(page.locator('.annotation')).toHaveCount(2);
+  const previous=page.locator('.annotation').filter({hasText:'First read spoiler'});
+  await expect(previous).toContainText('Read 1');await expect(previous.getByRole('button',{name:'Delete'})).toHaveCount(0);
+  await expect(page.locator('.edge-tab')).toHaveCount(1);
+  await page.locator('#earlierReads').uncheck();await expect(page.locator('.edge-tab')).toHaveCount(0);
+  await page.getByRole('button',{name:'Reading sessions'}).click();
+  await page.getByRole('button',{name:'Resume read 1'}).click();
+  await expect(page.locator('#sessionButton')).toContainText('Read 1 · Finished');await expect(page.locator('#position')).toHaveText('Page 2 of 2');await expect(page.locator('.annotation')).toHaveCount(1);
+  await expect(page.getByText('First read spoiler')).toBeVisible();await expect(page.getByText('Fresh reread thought')).toHaveCount(0);
+  await page.getByRole('button',{name:'Reading sessions'}).click();await page.getByRole('button',{name:'Resume read 2'}).click();
+  await expect(page.locator('#position')).toHaveText('Page 1 of 2');await expect(page.getByText('Fresh reread thought')).toBeVisible();
+  await page.getByRole('button',{name:'Library'}).click();await page.reload();await page.getByRole('button',{name:'Resume reading'}).click();
+  await expect(page.locator('#sessionButton')).toContainText('Read 2');await expect(page.locator('#earlierReads')).not.toBeChecked();
+  await page.getByRole('button',{name:'Library'}).click();await page.getByRole('button',{name:'Backup',exact:true}).click();
+  const [download]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Export full backup'}).click()]);
+  const fresh=await browser.newPage({viewport:{width:390,height:844}});await fresh.goto('/');
+  await fresh.locator('#restoreInput').setInputFiles(await download.path());await fresh.getByRole('button',{name:'Read reread'}).click();
+  await expect(fresh.locator('#sessionButton')).toContainText('Read 2');await expect(fresh.locator('#position')).toHaveText('Page 1 of 2');
+  await fresh.getByRole('button',{name:'Reading sessions'}).click();await expect(fresh.locator('.session-card')).toHaveCount(2);
+  await fresh.getByRole('button',{name:'Resume read 1'}).click();await expect(fresh.locator('#position')).toHaveText('Page 2 of 2');
+  await fresh.getByRole('button',{name:'Annotations'}).click();await expect(fresh.getByText('First read spoiler')).toBeVisible();
+  await fresh.close();
+});
+
+test('EPUB reread starts at first chapter and reactions at the same passage stay session-specific',async({page})=>{
+  await page.goto('/');
+  await page.locator('#bookInput').setInputFiles({name:'reread.epub',mimeType:'application/epub+zip',buffer:Buffer.from(await makeEpub())});
+  await page.getByRole('button',{name:'Read Garden of Notes'}).click();
+  const passage=page.frameLocator('#readerHost iframe').locator('#quote');
+  const choose=async()=>{
+    await expect(passage).toBeVisible();await expect(page.locator('#dialog')).not.toBeVisible();
+    await passage.evaluate(el=>{const sel=el.ownerDocument.getSelection(),r=el.ownerDocument.createRange();r.selectNodeContents(el);sel.removeAllRanges();sel.addRange(r);el.ownerDocument.dispatchEvent(new Event('selectionchange'));});
+    await page.getByRole('button',{name:'React to selection'}).click();await page.getByRole('button',{name:'Love',exact:true}).click();
+    await expect(page.locator('#dialog')).not.toBeVisible();await expect(page.locator('.epub-reaction-marker')).toHaveText('❤️');
+  };
+  await choose();await page.getByRole('button',{name:'Next'}).click();
+  await expect(page.frameLocator('#readerHost iframe').getByText('Another quiet morning.')).toBeVisible();
+  await page.getByRole('button',{name:'Reading sessions'}).click();await page.getByRole('button',{name:'Start new read'}).click();
+  await expect(page.locator('#sessionButton')).toContainText('Read 2');await expect(passage).toBeVisible();
+  await expect(page.locator('.annotation')).toHaveCount(0);await expect(page.locator('.epub-reaction-marker')).toHaveCount(0);
+  await choose();await expect(page.locator('.annotation')).toHaveCount(1);
+  await page.locator('#earlierReads').check();await expect(page.locator('.annotation')).toHaveCount(2);
+  await page.getByRole('button',{name:'Reading sessions'}).click();await page.getByRole('button',{name:'Resume read 1'}).click();
+  await expect(page.frameLocator('#readerHost iframe').getByText('Another quiet morning.')).toBeVisible();
+  await expect(page.locator('.annotation')).toHaveCount(1);
+});

@@ -95,3 +95,38 @@ test('Reaction annotations coexist with other types and restore without changing
   invalid.annotations[1].anchor=anchor;invalid.annotations[1].textSnippet='';assert.throws(()=>validateManifest(invalid),/Invalid/);
   db.close();fresh.close();
 });
+
+test('Legacy progress and annotations become Read 1, rereads isolate state, and session backups restore atomically',async()=>{
+  const {ensureReadingSession,startReread,activeSession,selectReadingSession,setSessionFinished,sessionAnnotations,sessionsFor}=await import('../src/store.js');
+  const db=await openStore(uid()),blob=new Blob([makePdf()]),id=uid(),timestamp=now();
+  const source={id,kind:'pdf',title:'Rereads',filename:'rereads.pdf',fileFingerprint:await fingerprint(blob),createdAt:timestamp,updatedAt:timestamp};
+  const page=n=>({version:1,format:'pdf',page:n}),original={id:uid(),sourceId:id,kind:'tab',categoryId:'fiction-favourite',anchor:page(2),body:'Original tab',createdAt:timestamp,updatedAt:timestamp};
+  await db.change((s,f)=>{addSource(s,f,source,blob);saveProgress(s,id,page(2),100);s.annotations.push(original);});
+  const old=await db.read();
+  await db.change(s=>ensureReadingSession(s,id));
+  const migrated=await db.read(),first=activeSession(migrated,id);
+  assert.deepEqual(first.progress,old.progress[0]);assert.deepEqual(migrated.annotations[0],{...original,sessionId:first.id});
+  await db.change(s=>{setSessionFinished(s,id,first.id,true);startReread(s,id);});
+  const clean=await db.read(),second=activeSession(clean,id);
+  assert.equal(second.number,2);assert.equal(clean.progress.length,0);assert.deepEqual(sessionAnnotations(clean,id),[]);assert.equal(sessionAnnotations(clean,id,true)[0].id,original.id);
+  await db.change(s=>{
+    saveProgress(s,id,page(1),50,second.id);
+    saveProgress(s,id,page(2),100,first.id); // stale reader relocation
+    s.annotations.push({...original,id:uid(),sessionId:second.id,body:'Reread tab'});
+  });
+  const before=await db.read();assert.equal(before.progress[0].location.page,1);
+  assert.equal(sessionAnnotations(before,id).length,1);assert.equal(sessionAnnotations(before,id,true).length,2);
+  assert.ok(sessionsFor(before,id)[0].completedAt);
+  await db.change(s=>selectReadingSession(s,id,first.id));
+  const prior=await db.read();assert.equal(prior.progress[0].location.page,2);assert.equal(sessionAnnotations(prior,id,true).length,1);
+  await db.change(s=>selectReadingSession(s,id,second.id));
+  const expected=await db.read(),backup=await readBackup(await exportBackup(db)),fresh=await openStore(uid());
+  await fresh.change((s,f)=>mergeBackup(s,f,backup));assert.deepEqual(await fresh.read(),expected);
+  const manifest={schemaVersion:5,exportedAt:timestamp,...expected};
+  assert.deepEqual(validateManifest(manifest),expected);
+  const invalid=structuredClone(manifest);invalid.annotations[0].sessionId='unknown';assert.throws(()=>validateManifest(invalid),/Invalid/);
+  const invalidProgress=structuredClone(manifest);invalidProgress.progress[0].location=page(2);assert.throws(()=>validateManifest(invalidProgress),/Invalid/);
+  const invalidSession=structuredClone(manifest);invalidSession.readingSessions[1].number=1;assert.throws(()=>validateManifest(invalidSession),/Invalid/);
+  await fresh.change((s,f)=>removeSource(s,f,id));assert.equal((await fresh.read()).readingSessions.length,0);
+  db.close();fresh.close();
+});
