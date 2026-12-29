@@ -1,3 +1,4 @@
+import {reactionBadge,samePassage} from './reactions.js';
 import {quoteContext,matchesQuote,findQuoteRange} from './epub-anchors.js';
 const epubModule=()=>import('epubjs').then(m=>m.default);
 let pdfPromise;
@@ -49,7 +50,7 @@ const themeColors={light:['#fffdf9','#2b2625'],warm:['#f5ebd9','#3c3028'],dark:[
 export async function createEpubReader({blob,host,initial,onPosition,onSelection,onError,onAnnotation,theme,fontSize,onSelectionCleared}){
   const book=await epubBook(blob);
   const rendition=book.renderTo(host,{width:'100%',height:'100%',flow:'paginated',spread:'none',allowScriptedContent:false,allowPopups:false});
-  let alive=true, last, lastHref, chapters=[], active=new Map(), annotationEpoch=0, locationsReady=false;
+  let alive=true, last, lastHref, chapters=[], active=new Map(), activeReactions=new Map(), annotationEpoch=0, locationsReady=false;
   const resolved=new Map();
   function setTheme(name){
     const [bg,fg]=themeColors[name];
@@ -88,6 +89,16 @@ export async function createEpubReader({blob,host,initial,onPosition,onSelection
       (event.key==='ArrowLeft'?rendition.prev():rendition.next()).catch(onError);
     }
   });
+  function decorateReactions(){
+    for(const mark of host.querySelectorAll('[ref="epubjs-mk"][data-reaction]')){
+      if(mark.classList.contains('reaction-marker'))continue;
+      mark.classList.add('reaction-marker','epub-reaction-marker');
+      mark.textContent=mark.dataset.reaction;mark.setAttribute('role','button');mark.tabIndex=0;
+      mark.setAttribute('aria-label',mark.dataset.reactionLabel);mark.title=mark.dataset.reactionLabel;
+      mark.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();e.stopPropagation();onAnnotation('reaction');}});
+    }
+  }
+  rendition.on('rendered',decorateReactions);
   rendition.on('displayError',e=>onError(e));
   function flatten(items,depth=0){for(const item of items){chapters.push({label:'  '.repeat(depth)+item.label.trim(),target:item.href});if(item.subitems)flatten(item.subitems,depth+1);}}
   flatten(book.navigation?.toc||[]);
@@ -120,16 +131,24 @@ export async function createEpubReader({blob,host,initial,onPosition,onSelection
     jumpPercent:value=>locationsReady&&rendition.display(book.locations.cfiFromPercentage(Math.max(0,Math.min(100,value))/100)),
     theme:setTheme,font:setFont,
     async annotations(items,categories){
-      const token=++annotationEpoch,desired=new Map();let missing=0;
+      const token=++annotationEpoch,desired=new Map(),reactionGroups=new Map();let missing=0;
       for(const a of items){
-        if(!a.textSnippet||!['highlight','comment','tab'].includes(a.kind))continue;
+        if(!a.textSnippet||!['highlight','comment','tab','reaction'].includes(a.kind))continue;
         const fill=a.kind==='tab'?categories.find(c=>c.id===a.categoryId)?.color||'#b96a82':a.kind==='comment'?'#ad8bc6':'#dfb758';
         const cfi=await resolveAnchor(a.anchor,a.textSnippet);if(!alive||token!==annotationEpoch)return;
         if(!cfi){missing++;continue;}
+        if(a.kind==='reaction'){if(!reactionGroups.has(cfi))reactionGroups.set(cfi,[]);reactionGroups.get(cfi).push(a);continue;}
         if(!desired.has(cfi)||a.kind==='highlight')desired.set(cfi,fill);
       }
       if(!alive||token!==annotationEpoch)return;
       if(missing)onError(Error(missing+' annotation(s) could not be located exactly. Your notes are preserved.'));
+      const reactionMarks=new Map([...reactionGroups].map(([anchor,group])=>[anchor,reactionBadge(group)]));
+      for(const [anchor,badge] of activeReactions)if(JSON.stringify(reactionMarks.get(anchor))!==JSON.stringify(badge)){rendition.annotations.remove(anchor,'mark');activeReactions.delete(anchor);}
+      for(const [anchor,badge] of reactionMarks)if(!activeReactions.has(anchor)){
+        try{rendition.annotations.mark(anchor,{reaction:badge.text,reactionLabel:badge.label},()=>onAnnotation('reaction'));activeReactions.set(anchor,badge);}
+        catch{onError(Error('A reaction could not be displayed; it remains in your notes.'));}
+      }
+      decorateReactions();
       for(const [anchor,fill] of active)if(desired.get(anchor)!==fill){rendition.annotations.remove(anchor,'highlight');active.delete(anchor);}
       for(const [anchor,fill] of desired)if(!active.has(anchor)){
         try{rendition.annotations.highlight(anchor,{},()=>onAnnotation(), 'marginalia-mark',{fill,'fill-opacity':'0.35','mix-blend-mode':'multiply'});active.set(anchor,fill);}catch(e){onError(Error('An annotation could not be displayed; its saved anchor is still available.'));}
@@ -164,24 +183,33 @@ function pdfSelection(layer, sheet, page) {
   }
   if(rects.length)return {anchor:{version:2,format:'pdf',page,rects},text};
 }
-export async function createPdfReader({blob,host,initial,onPosition,onError,onSelection,onTextAvailability,onSelectionCleared}){
+export async function createPdfReader({blob,host,initial,onPosition,onError,onSelection,onTextAvailability,onSelectionCleared,onAnnotation}){
   const pdf=await pdfModule(),doc=await pdfBook(blob);
   let page=Math.min(initial?.page||1,doc.numPages), zoom=0, alive=true, renderTask, textTask, epoch=0, readyPage=0, items=[],categories=[],lastWidth=host.getBoundingClientRect().width;
   const sheet=document.createElement('div');sheet.className='pdf-sheet';
   const canvas=document.createElement('canvas');canvas.setAttribute('aria-label','PDF page');
   const marks=document.createElement('div');marks.className='pdf-marks';marks.setAttribute('aria-hidden','true');
   const layer=document.createElement('div');layer.className='pdf-text-layer';
-  sheet.append(canvas,marks,layer);host.append(sheet);
+  const reactionLayer=document.createElement('div');reactionLayer.className='pdf-reactions';
+  sheet.append(canvas,marks,layer,reactionLayer);host.append(sheet);
   function paint(){
-    marks.replaceChildren();
+    marks.replaceChildren();reactionLayer.replaceChildren();const groups=[];
     for(const a of items){
       if(a.anchor.version!==2||a.anchor.page!==readyPage)continue;
+      if(a.kind==='reaction'){const group=groups.find(g=>samePassage(g[0].anchor,a.anchor));if(group)group.push(a);else groups.push([a]);continue;}
       const color=a.kind==='tab'?categories.find(c=>c.id===a.categoryId)?.color||'#b96a82':a.kind==='comment'?'#ad8bc6':'#dfb758';
       for(const r of a.anchor.rects){
         const mark=document.createElement('div');mark.className='pdf-mark';mark.dataset.annotationId=a.id;
         Object.assign(mark.style,{left:r.left*100+'%',top:r.top*100+'%',width:(r.right-r.left)*100+'%',height:(r.bottom-r.top)*100+'%',backgroundColor:color});
         marks.append(mark);
       }
+    }
+    for(const group of groups){
+      const badge=reactionBadge(group),r=group[0].anchor.rects[0],button=document.createElement('button');
+      button.type='button';button.className='reaction-marker pdf-reaction-marker';button.textContent=badge.text;button.title=badge.label;button.setAttribute('aria-label',badge.label);
+      button.style.left='clamp(0px, '+r.right*100+'%, calc(100% - 88px))';
+      button.style.top='max(27px, '+r.top*100+'%)';
+      button.addEventListener('click',()=>onAnnotation?.('reaction'));reactionLayer.append(button);
     }
   }
   function clearSelection(){
@@ -200,7 +228,7 @@ export async function createPdfReader({blob,host,initial,onPosition,onError,onSe
   sheet.addEventListener('click',()=>{if(window.getSelection()?.isCollapsed)onSelectionCleared?.();});
   async function render(preserveSelection=false){
     const token=++epoch,requestedPage=page;
-    readyPage=0;delete sheet.dataset.readyPage;clearSelection();if(!preserveSelection)onSelectionCleared?.();textTask?.cancel();layer.replaceChildren();marks.replaceChildren();
+    readyPage=0;delete sheet.dataset.readyPage;clearSelection();if(!preserveSelection)onSelectionCleared?.();textTask?.cancel();layer.replaceChildren();marks.replaceChildren();reactionLayer.replaceChildren();
     if(renderTask){renderTask.cancel();try{await renderTask.promise;}catch{}}
     const p=await doc.getPage(requestedPage);if(!alive||token!==epoch)return;
     const base=p.getViewport({scale:1});
